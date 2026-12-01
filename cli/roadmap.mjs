@@ -33,6 +33,9 @@
 //                                       carry over a Codex review that could not write the roadmap itself
 //                                       (claudex-loop's read-only sandbox): the verdict comes from Codex's own
 //                                       session log; --follow-ups files a passed review's findings as follow-ups
+//   roadmap review <ref> --codex-session <id> [--follow-ups]
+//                                       the same for a Codex review run outside claudex-loop: its log must end
+//                                       with one verdict line ("Verdict: APPROVED" | REVISE | BLOCKED)
 //   roadmap review <ref> --start        say you are reviewing it (writes nothing; never mark a step running to review it)
 //                                       record a review of a step's work, as this actor (e.g. Codex reviewing Claude's)
 //
@@ -399,8 +402,11 @@ switch (command) {
     )
     break
   case 'review':
-    if (flags['from-codex'] !== undefined) {
-      const rollout = codexRollout(String(flags['from-codex']))
+    if (flags['codex-session'] !== undefined && !/^[0-9a-f-]{8,}$/i.test(String(flags['codex-session']))) {
+      fail(`--codex-session takes a Codex session id, not ${flags['codex-session']} (a result.json goes with --from-codex)`)
+    }
+    if (flags['from-codex'] !== undefined || flags['codex-session'] !== undefined) {
+      const rollout = codexRollout(String(flags['codex-session'] ?? flags['from-codex']))
       act(ctx => actions.codexReviewAction(ctx, { step: args[0], rollout, followUps: yes(flags['follow-ups']) }), `roadmap review ${args[0] ?? ''} --from-codex`)
       break
     }

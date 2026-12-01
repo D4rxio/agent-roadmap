@@ -197,6 +197,12 @@ APPROVED is a pass (with findings if any were noted), REVISE a fail, BLOCKED rec
 when Codex finished, so it never counts for work reported done after it, and it is recorded once.
 `--follow-ups` files a passed review's findings as follow-ups.
 
+A Codex review run **outside claudex-loop** is carried over by its session id alone:
+`review <track>/<id> --codex-session <id>`. Its final answer needs one verdict line
+(`Verdict: APPROVED`, `REVISE` or `BLOCKED`), numbered findings after it; the verdict and model are read from
+the log as above, and the round's note says it ran outside the loop. No log, or no single readable verdict:
+refused.
+
 ### Tools the model gets
 
 | Tool | Purpose |

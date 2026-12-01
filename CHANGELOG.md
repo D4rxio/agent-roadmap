@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **A Codex review run outside claudex-loop** is carried over by its session id:
+  `roadmap review <step> --codex-session <id>`. The verdict and model are still read from Codex's own log —
+  one verdict line in its final answer (`Verdict: APPROVED`, `REVISE` or `BLOCKED`), numbered findings after
+  it — and the round says it ran outside the loop. No log, or no single readable verdict: refused.
+
 ## [0.7.0] — 2026-11-21
 
 ### Added

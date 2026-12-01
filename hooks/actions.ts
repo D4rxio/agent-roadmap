@@ -650,10 +650,33 @@ export function statusAction(ctx: ActionContext, input: Record<string, unknown> 
 }
 
 /**
+ * A review Codex wrote as text, outside claudex-loop: exactly one verdict line ("Verdict: REVISE",
+ * "**Verdict:** APPROVED"), the numbered lines after it its findings. Anything less certain reads as nothing.
+ */
+function proseReview(msg: string): { verdict: string; summary: string; findings: { id: string; evidence: string }[] } | undefined {
+  const lines = msg.split('\n')
+  const at: number[] = []
+  const verdicts = new Set<string>()
+  lines.forEach((l, i) => {
+    const m = /^[\s#>*_-]*verdict\b[\s*_:\u2013\u2014-]*(APPROVED|REVISE|BLOCKED)\b/i.exec(l)
+    if (!m) return
+    at.push(i)
+    for (const w of l.toUpperCase().match(/\b(?:APPROVED|REVISE|BLOCKED)\b/g) ?? []) verdicts.add(w)
+  })
+  if (at.length !== 1 || verdicts.size !== 1) return undefined
+  const findings = lines
+    .slice(at[0]! + 1)
+    .filter(l => /^\s*\d+[.)]\s+\S/.test(l))
+    .map((l, n) => ({ id: `#${n + 1}`, evidence: l.replace(/^\s*\d+[.)]\s+/, '').trim() }))
+  const summary = msg.trim().replace(/\s+/g, ' ')
+  return { verdict: [...verdicts][0]!, summary: summary.length > 600 ? `${summary.slice(0, 600)}…` : summary, findings }
+}
+
+/**
  * A Codex review carried over from Codex's own session log (`~/.codex/sessions/…/rollout-…-<id>.jsonl`),
  * for a Codex run that could not write the roadmap itself (a read-only sandbox, as claudex-loop runs it).
- * The verdict is read from what the Codex harness recorded — its final message, which must be a
- * claudex-loop review result — never from the relaying agent's words. It is dated when Codex finished,
+ * The verdict is read from what the Codex harness recorded — its final message: a claudex-loop review
+ * result, or for a review run outside the loop one verdict line — never from the relaying agent's words. It is dated when Codex finished,
  * so it counts only for work reported done before that; recorded as Codex, `via: "codex-session"`, with
  * the session id to audit it by. Like any cross-model pass, the person confirms it.
  */
@@ -686,8 +709,14 @@ export function codexReviewAction(
   } catch {
     result = undefined
   }
+  // Outside claudex-loop a review ends in text: one verdict line, numbered findings after it.
+  const outside = !result || typeof result !== 'object'
+  if (outside) result = proseReview(last)
   if (!result || !['APPROVED', 'REVISE', 'BLOCKED'].includes(String(result.verdict))) {
-    return refused(`Codex session ${id} did not end with a claudex-loop review result (verdict APPROVED, REVISE or BLOCKED): record that review by hand.`)
+    return refused(
+      `Codex session ${id} ended with neither a claudex-loop review result nor one readable verdict line ` +
+        `("Verdict: APPROVED", "REVISE" or "BLOCKED"): record that review by hand.`,
+    )
   }
   if (result.verdict === 'BLOCKED') {
     const why = Array.isArray(result.limitations) ? result.limitations.join('; ') : ''
@@ -718,7 +747,13 @@ export function codexReviewAction(
       : []
   const res = reviewAction(
     { ...ctx, actor: 'codex', via: 'codex-session', session: id, now: at, channel: 'cli' },
-    { step: r2, verdict, evidence, note: `from Codex session ${id}${models.length ? ` (${models.join(', ')})` : ''}`, follow_ups: follow },
+    {
+      step: r2,
+      verdict,
+      evidence,
+      note: `from Codex session ${id}${models.length ? ` (${models.join(', ')})` : ''}${outside ? ', outside claudex-loop: verdict read from its final text' : ''}`,
+      follow_ups: follow,
+    },
   )
   return res.ok ? { ...res, text: `${res.text}\nCarried over from Codex session ${id}, finished ${new Date(at).toISOString()}.` } : res
 }

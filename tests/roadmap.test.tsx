@@ -3068,6 +3068,38 @@ test('a Codex review carried over from its own session log: dated when Codex fin
   expect(codexReviewAction(ctx, { step: 'api/1', rollout: 'not a log' }).ok).toBe(false)
 })
 
+test('a Codex review run outside claudex-loop: one verdict line in its final text, else refused', async () => {
+  const events = [
+    { kind: 'plan', at: 1, session: 's', track: 'api', review: { required: true, independence: 'cross-model' }, phases: [{ name: 'P', steps: [{ id: '1', title: 'A' }] }] },
+    { kind: 'step', at: Date.parse('2026-10-22T11:00:00Z'), session: 'c1', track: 'api', id: '1', status: 'done', actor: 'claude', origin: 'agent' },
+  ] as RoadmapEvent[]
+  const rollout = (msg: string, model = 'gpt-6.2') =>
+    [
+      { timestamp: '2026-10-22T11:30:00Z', type: 'session_meta', payload: { id: '01a2-outside' } },
+      { timestamp: '2026-10-22T11:30:01Z', type: 'turn_context', payload: { model } },
+      { timestamp: '2026-10-22T11:45:00Z', type: 'event_msg', payload: { type: 'task_complete', last_agent_message: msg } },
+    ]
+      .map(x => JSON.stringify(x))
+      .join('\n')
+  const ctx = { events, lives: [], now: Date.parse('2026-10-22T12:00:00Z'), session: 'claude-x', actor: 'claude', via: 'process', channel: 'cli' as const }
+  const revise = codexReviewAction(ctx, { step: 'api/1', rollout: rollout('**Verdict:** REVISE\n\n1. Lost photo on retry — blocks merge\n2. Typo — not blocking') })
+  expect(revise.ok).toBe(true)
+  expect(revise.emit[0]).toMatchObject({ kind: 'review', actor: 'codex', via: 'codex-session', session: '01a2-outside', verdict: 'fail' })
+  expect((revise.emit[0] as any).note).toContain('outside claudex-loop')
+  expect((revise.emit[0] as any).note).toContain('gpt-6.2')
+  expect((codexReviewAction(ctx, { step: 'api/1', rollout: rollout('Verdict: APPROVED\nOnly the fixes were reviewed.') }).emit[0] as any).verdict).toBe('pass')
+  expect((codexReviewAction(ctx, { step: 'api/1', rollout: rollout('Verdict: APPROVED\n1. Rename the helper') }).emit[0] as any).verdict).toBe('findings')
+  // Unreadable: no verdict line, two of them, or both words on one: refused, nothing recorded.
+  for (const msg of ['Looks fine, approved.', 'Verdict: APPROVED\nVerdict: REVISE', 'Verdict APPROVED / REVISE']) {
+    const r = codexReviewAction(ctx, { step: 'api/1', rollout: rollout(msg) })
+    expect(r.ok).toBe(false)
+    expect(r.text).toContain('one readable verdict line')
+    expect(r.emit).toEqual([])
+  }
+  // The independence rule stays: a Claude model in that session is not another model's review.
+  expect(codexReviewAction(ctx, { step: 'api/1', rollout: rollout('Verdict: APPROVED', 'claude-opus-5-5') }).ok).toBe(false)
+})
+
 test('every review round stays visible: a fail, the fixes, the next pass', async ($, on) => {
   const plan = {
     kind: 'plan',
