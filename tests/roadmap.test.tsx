@@ -3098,6 +3098,31 @@ test('a Codex review run outside claudex-loop: one verdict line in its final tex
   }
   // The independence rule stays: a Claude model in that session is not another model's review.
   expect(codexReviewAction(ctx, { step: 'api/1', rollout: rollout('Verdict: APPROVED', 'claude-opus-5-5') }).ok).toBe(false)
+  // The bare word opening the answer, as Codex writes it when asked for "Verdict APPROVED / REVISE".
+  const r1 = codexReviewAction(ctx, {
+    step: 'api/1',
+    rollout: rollout('**REVISE**\n1. **Blocks merge — a retry loses the upload.** …\n2. **Not blocking — naming.** …\n\nCoverage:\n1. **Partial.** …\n2. **Incomplete.** …'),
+  })
+  expect(r1.emit[0]).toMatchObject({ verdict: 'fail' })
+  expect((r1.emit[0] as any).evidence).toContain('2 findings')
+  // With APPROVED, numbered lines that start with FIXED confirm fixes: a plain pass.
+  const r2 = codexReviewAction(ctx, {
+    step: 'api/1',
+    rollout: rollout('**APPROVED** for the fixes in `1a2b3c4d..5e6f7a8b`.\n1. **FIXED** — the retry keeps the upload.\n2. FIXED: the name is clear.'),
+  })
+  expect(r2.emit[0]).toMatchObject({ verdict: 'pass' })
+  // Any other numbered line stays a finding; under REVISE a FIXED line is a finding too.
+  const mixed = codexReviewAction(ctx, { step: 'api/1', rollout: rollout('**APPROVED**\n1. **FIXED** — the retry.\n2. Rename the helper') })
+  expect(mixed.emit[0]).toMatchObject({ verdict: 'findings' })
+  expect((mixed.emit[0] as any).evidence).toContain('1 finding:')
+  expect((codexReviewAction(ctx, { step: 'api/1', rollout: rollout('REVISE\n1. FIXED — the retry, but\n2. Lost photo') }).emit[0] as any).evidence).toContain('2 findings')
+  // Only the first non-empty line, the word itself, uppercase; two verdicts are refused.
+  for (const msg of ['Summary first.\n**APPROVED**', 'Approved for the fixes.', '**APPROVED**\nVerdict: REVISE', '**APPROVED** / REVISE', 'APPROVEDLY so']) {
+    const r = codexReviewAction(ctx, { step: 'api/1', rollout: rollout(msg) })
+    expect(r.ok).toBe(false)
+    expect(r.text).toContain('one readable verdict line')
+  }
+  expect((codexReviewAction(ctx, { step: 'api/1', rollout: rollout('\n\n  **BLOCKED** — no access') })).text).toContain('BLOCKED')
 })
 
 test('every review round stays visible: a fail, the fixes, the next pass', async ($, on) => {

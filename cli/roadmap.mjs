@@ -33,9 +33,10 @@
 //                                       carry over a Codex review that could not write the roadmap itself
 //                                       (claudex-loop's read-only sandbox): the verdict comes from Codex's own
 //                                       session log; --follow-ups files a passed review's findings as follow-ups
-//   roadmap review <ref> --codex-session <id> [--follow-ups]
-//                                       the same for a Codex review run outside claudex-loop: its log must end
-//                                       with one verdict line ("Verdict: APPROVED" | REVISE | BLOCKED)
+//   roadmap review <ref> --codex-session <id> [--codex-home <dir>] [--follow-ups]
+//                                       the same for a Codex review run outside claudex-loop: its final answer
+//                                       needs one verdict line ("Verdict: APPROVED" | REVISE | BLOCKED, or the
+//                                       bare word opening it); --codex-home names Codex's folder (as CODEX_HOME)
 //   roadmap review <ref> --start        say you are reviewing it (writes nothing; never mark a step running to review it)
 //                                       record a review of a step's work, as this actor (e.g. Codex reviewing Claude's)
 //
@@ -242,11 +243,11 @@ function act(run, activity) {
 
 /**
  * Codex's own log of a session, by its id, by a claudex-loop `result.json` (which names the id), or by the
- * log's path. The log is read from Codex's folder ($CODEX_HOME, else ~/.codex), where Codex's harness wrote it.
+ * log's path. The log is read from Codex's folder (--codex-home, else $CODEX_HOME, else ~/.codex), where Codex's harness wrote it.
  */
 function codexRollout(ref) {
   let id = ref
-  const home = process.env.CODEX_HOME || join(homedir(), '.codex')
+  const home = flags['codex-home'] ? resolve(String(flags['codex-home'])) : process.env.CODEX_HOME || join(homedir(), '.codex')
   if (ref.endsWith('.jsonl')) {
     // Only a log in Codex's own folder: that is where its harness writes them.
     const path = resolve(ref)
@@ -269,7 +270,9 @@ function codexRollout(ref) {
   }
   walk(join(home, 'sessions'), 0)
   walk(join(home, 'archived_sessions'), 0)
-  if (!found.length) fail(`no Codex session log for ${id} under ${home}`)
+  if (!found.length) {
+    fail(`no Codex session log for ${id} under ${home} — if Codex ran with its own folder, name it with --codex-home <dir> (or CODEX_HOME)`)
+  }
   return readFileSync(found[0], 'utf8')
 }
 

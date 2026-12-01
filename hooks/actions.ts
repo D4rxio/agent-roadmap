@@ -650,26 +650,40 @@ export function statusAction(ctx: ActionContext, input: Record<string, unknown> 
 }
 
 /**
- * A review Codex wrote as text, outside claudex-loop: exactly one verdict line ("Verdict: REVISE",
- * "**Verdict:** APPROVED"), the numbered lines after it its findings. Anything less certain reads as nothing.
+ * A review Codex wrote as text, outside claudex-loop: exactly one verdict line — "Verdict: REVISE",
+ * "**Verdict:** APPROVED", or a first line that starts with the bare word ("**REVISE**", "APPROVED for …") —
+ * the first numbered list after it its findings; with APPROVED, a numbered line that starts with FIXED confirms a
+ * fix and is no finding. Anything less certain reads as nothing.
  */
 function proseReview(msg: string): { verdict: string; summary: string; findings: { id: string; evidence: string }[] } | undefined {
   const lines = msg.split('\n')
   const at: number[] = []
   const verdicts = new Set<string>()
+  const first = lines.findIndex(l => l.trim())
   lines.forEach((l, i) => {
-    const m = /^[\s#>*_-]*verdict\b[\s*_:\u2013\u2014-]*(APPROVED|REVISE|BLOCKED)\b/i.exec(l)
-    if (!m) return
+    const labelled = /^[\s#>*_-]*verdict\b[\s*_:\u2013\u2014-]*(APPROVED|REVISE|BLOCKED)\b/i.test(l)
+    const leading = i === first && /^[\s#>*_]*(APPROVED|REVISE|BLOCKED)\b/.test(l)
+    if (!labelled && !leading) return
     at.push(i)
     for (const w of l.toUpperCase().match(/\b(?:APPROVED|REVISE|BLOCKED)\b/g) ?? []) verdicts.add(w)
   })
   if (at.length !== 1 || verdicts.size !== 1) return undefined
-  const findings = lines
-    .slice(at[0]! + 1)
-    .filter(l => /^\s*\d+[.)]\s+\S/.test(l))
-    .map((l, n) => ({ id: `#${n + 1}`, evidence: l.replace(/^\s*\d+[.)]\s+/, '').trim() }))
+  const verdict = [...verdicts][0]!
+  // The first numbered list after it: a list that starts again (coverage, notes) is not findings.
+  const numbered: string[] = []
+  let prev = 0
+  for (const l of lines.slice(at[0]! + 1)) {
+    const m = /^\s*(\d+)[.)]\s+(\S.*)$/.exec(l)
+    if (!m) continue
+    if (Number(m[1]) <= prev) break
+    prev = Number(m[1])
+    numbered.push(m[2]!.trim())
+  }
+  const findings = numbered
+    .filter(l => !(verdict === 'APPROVED' && /^[*_\s]*FIXED\b/.test(l)))
+    .map((evidence, n) => ({ id: `#${n + 1}`, evidence }))
   const summary = msg.trim().replace(/\s+/g, ' ')
-  return { verdict: [...verdicts][0]!, summary: summary.length > 600 ? `${summary.slice(0, 600)}…` : summary, findings }
+  return { verdict, summary: summary.length > 600 ? `${summary.slice(0, 600)}…` : summary, findings }
 }
 
 /**
@@ -715,7 +729,7 @@ export function codexReviewAction(
   if (!result || !['APPROVED', 'REVISE', 'BLOCKED'].includes(String(result.verdict))) {
     return refused(
       `Codex session ${id} ended with neither a claudex-loop review result nor one readable verdict line ` +
-        `("Verdict: APPROVED", "REVISE" or "BLOCKED"): record that review by hand.`,
+        `("Verdict: APPROVED", "REVISE" or "BLOCKED", or the bare word opening its answer): record that review by hand.`,
     )
   }
   if (result.verdict === 'BLOCKED') {

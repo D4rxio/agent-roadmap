@@ -198,10 +198,12 @@ when Codex finished, so it never counts for work reported done after it, and it 
 `--follow-ups` files a passed review's findings as follow-ups.
 
 A Codex review run **outside claudex-loop** is carried over by its session id alone:
-`review <track>/<id> --codex-session <id>`. Its final answer needs one verdict line
-(`Verdict: APPROVED`, `REVISE` or `BLOCKED`), numbered findings after it; the verdict and model are read from
-the log as above, and the round's note says it ran outside the loop. No log, or no single readable verdict:
-refused.
+`review <track>/<id> --codex-session <id> [--codex-home <dir>]`. Its final answer needs one verdict line —
+`Verdict: APPROVED` (`REVISE`, `BLOCKED`), or the bare word opening the answer (`**REVISE**`) — the first numbered
+list after it its findings; with APPROVED, a numbered line starting with FIXED confirms a fix and is no finding. The
+verdict and model are read from the log as above, and the round's note says it ran outside the loop.
+`--codex-home` (or `CODEX_HOME`) names Codex's folder when it ran with its own. No log, or no single readable
+verdict: refused.
 
 ### Tools the model gets
 
