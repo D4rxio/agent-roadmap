@@ -36,6 +36,18 @@ export type RoadmapPlanStep = {
 
 /** One line of the shared journal: each is its own file, so sessions never overwrite each other. */
 export type RoadmapEvent =
+  /**
+   * A setting for the whole roadmap, the person's word only. `secondModel: false` says no second model
+   * family is at hand: a step that asks for a cross-model review takes a fresh chat's review instead, and
+   * each such pass says so.
+   */
+  | {
+      kind: 'setting'
+      at: number
+      session: string
+      secondModel?: boolean
+      origin?: RoadmapOrigin
+    }
   | {
       kind: 'plan'
       at: number
@@ -187,6 +199,12 @@ export type RoadmapEvent =
       done?: boolean
       /** A whole track's place in the list, set by the person: tracks sort by it, lowest first. */
       rank?: number
+      /**
+       * With `track: '*'`: an order for these tracks, first first. An agent's is a proposal that waits for
+       * the person; the person's word puts them in that order among the places they hold (an empty list
+       * rejects the proposal).
+       */
+      order?: string[]
       /** A whole track put in a project (its key), or taken out of any (null). The person's word only. */
       project?: string | null
       origin?: RoadmapOrigin
@@ -330,6 +348,8 @@ export type RoadmapTrack = {
 export type RoadmapReview = {
   actor: string
   session: string
+  /** Counted for a cross-model policy only because the person said no second model was at hand then. */
+  noSecondModel?: boolean
   verdict: 'pass' | 'findings' | 'fail'
   at: number
   evidence?: string
@@ -395,6 +415,10 @@ export type RoadmapBoard = {
   elsewhere?: Record<string, string>
   /** The project a narrowed board shows (absent: every project). */
   scope?: string
+  /** The person's word that no second model is at hand (absent: one is). */
+  secondModel?: { off: boolean; at: number }
+  /** An agent's proposed order of tracks, waiting for the person. */
+  proposedOrder?: { tracks: string[]; by: string; at: number }
   at: number
 }
 
@@ -427,6 +451,18 @@ declare module 'claude-code' {
       chainDone: boolean
       /** What the Tracks view searches for in this chat ('' : no search). */
       search: string
+      /** Focus shows what matters now; Full shows every view and control. */
+      mode: string
+      /** How Full orders the tracks: 'manual' (where the person put them) or 'priority'. */
+      sort: string
+      /** What the list shows in Full: 'list', 'days' or 'chains'. */
+      shape: string
+      /** Whether Working now is open. */
+      liveOpen: boolean
+      /** Backlog groups opened by hand, track → open. */
+      blOpen: Record<string, boolean>
+      /** The person put away the hint that no second model was found. */
+      hintDismissed: boolean
     }
   }
 }

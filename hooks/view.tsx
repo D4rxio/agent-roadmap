@@ -5,7 +5,8 @@ import type { ChainGraph, ChainNode } from './model'
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Els = Record<string, any>
 
-export type RoadmapView = 'tracks' | 'days' | 'backlog' | 'chains' | 'done'
+/** Which tracks the list shows: in progress ('tracks'), to do, backlog or done ('days' and 'chains' are older names kept for a stored choice). */
+export type RoadmapView = 'tracks' | 'todo' | 'days' | 'backlog' | 'chains' | 'done'
 
 export type PaneData = {
   /** The board for the project shown (its tracks and those not placed in any); `projects` lists them all. */
@@ -91,6 +92,64 @@ export type PaneData = {
   richButtons: boolean
   /** The plugin's code changed on disk since this chat loaded it. */
   outdated?: boolean
+  /** Focus shows what matters now; Full every view and control. */
+  mode?: 'focus' | 'full'
+  onMode?: (mode: 'focus' | 'full') => void
+  /** How Full orders the tracks: where the person put them, or by priority. Focus orders by priority. */
+  sort?: 'manual' | 'priority'
+  onSort?: (sort: 'manual' | 'priority') => void
+  /** What Full draws: the list, Days or Chains. */
+  shape?: 'list' | 'days' | 'chains'
+  onShape?: (shape: 'list' | 'days' | 'chains') => void
+  /** Whether Working now is open (Full). */
+  liveOpen?: boolean
+  onLiveOpen?: (open: boolean) => void
+  /** Backlog groups opened by hand, track → open. */
+  blOpen?: Record<string, boolean>
+  onBlOpen?: (track: string, open: boolean) => void
+  onBlAll?: (open: Record<string, boolean>) => void
+  /** Whether Codex was found here (undefined until the look has finished). */
+  codexInstalled?: boolean
+  /** The person put away the hint that no second model was found. */
+  hintDismissed?: boolean
+  onDismissHint?: () => void
+  /** The person says whether a second model is at hand. */
+  onSecondModel?: (on: boolean) => void
+  /** The person accepts an agent's order of tracks (the list) or rejects it (empty). */
+  onOrder?: (order: string[]) => void
+}
+
+/** The tab the list shows: Days and Chains, once tabs, are now a shape of Full. */
+export function stateOf(d: Pick<PaneData, 'view'>): 'tracks' | 'todo' | 'backlog' | 'done' {
+  return d.view === 'todo' || d.view === 'backlog' || d.view === 'done' ? d.view : 'tracks'
+}
+
+/** What the pane draws below the header: Focus always the list. */
+export function shapeOf(d: Pick<PaneData, 'mode' | 'shape' | 'view'>): 'list' | 'days' | 'chains' {
+  if (d.mode !== 'full') return 'list'
+  if (d.view === 'days' || d.view === 'chains') return d.view
+  return d.shape ?? 'list'
+}
+
+/** A track some work has started in: a step running, done, waiting for the person, or failed. */
+export function started(t: RoadmapTrack): boolean {
+  return t.steps.some(s => !s.backlog && (s.status === 'running' || s.status === 'done' || s.status === 'awaiting' || s.status === 'failed'))
+}
+
+/**
+ * The open tracks of a state, in the order shown: where the person put them (Full, Manual), else by the
+ * most urgent open step, then by how many steps are open.
+ */
+export function openTracks(d: Pick<PaneData, 'board' | 'mode' | 'sort'>, state: 'tracks' | 'todo'): RoadmapTrack[] {
+  const list = d.board.tracks.filter(t => !t.backlog && !t.archived && (state === 'tracks' ? started(t) : !started(t)))
+  if (d.mode === 'full' && d.sort !== 'priority') return list
+  const OPENS: RoadmapStatus[] = ['todo', 'running', 'blocked', 'awaiting', 'failed']
+  const open = (t: RoadmapTrack) => t.steps.filter(s => !s.backlog && OPENS.includes(s.status))
+  const urgency = (t: RoadmapTrack) => Math.min(PRIORITIES.length, ...open(t).map(s => (s.priority ? PRIORITIES.indexOf(s.priority) : PRIORITIES.length)))
+  return list
+    .map((t, i) => ({ t, i, u: urgency(t), n: open(t).length }))
+    .sort((a, b) => a.u - b.u || b.n - a.n || a.i - b.i)
+    .map(x => x.t)
 }
 
 type Part = { text: string; color?: string; dim?: boolean; bold?: boolean; strike?: boolean; main?: boolean }
@@ -180,7 +239,8 @@ function reviewNotes(els: Els, st: RoadmapStep) {
  * the pair is known (Claude's work → Codex's review, and the other way round), else in general terms.
  * Your own confirmation is not a review here — it always comes last.
  */
-export function whoseReview(s: { review?: { independence?: string }; implementer?: { actor: string } }): string {
+export function whoseReview(s: { review?: { independence?: string }; implementer?: { actor: string } }, noSecond = false): string {
+  if (s.review?.independence === 'cross-model' && noSecond) return 'a fresh chat\'s review (no second model)'
   if (s.review?.independence === 'cross-model') {
     const done = family(s.implementer?.actor)
     return done === 'claude' ? "Codex's review" : done === 'codex' ? "Claude's review" : "another model's review"
@@ -565,8 +625,8 @@ function Bar(els: Els, d: PaneData, key: string, steps: RoadmapStep[]) {
 function header(els: Els, d: PaneData) {
   const { Box, Text, Button } = els
   const tab = (view: RoadmapView, label: string) => (
-    <Button key={`view-${view}`} plain variant={d.view === view ? 'primary' : undefined} onPress={() => d.onView(view)}>
-      {d.view === view ? `[${label}]` : ` ${label} `}
+    <Button key={`view-${view}`} plain variant={stateOf(d) === view ? 'primary' : undefined} onPress={() => d.onView(view)}>
+      {stateOf(d) === view ? `[${label}]` : ` ${label} `}
     </Button>
   )
   // With more than one project, a row to pick which one the pane shows; this chat's own is the default.
@@ -599,29 +659,83 @@ function header(els: Els, d: PaneData) {
       {Btn(els, d, { key: 'proj-remove-no', plain: true, onPress: () => d.onStartEdit('') }, 'Cancel', <Text>Cancel</Text>)}
     </Box>
   ) : null
+  const full = d.mode === 'full'
+  const state = stateOf(d)
+  const shape = shapeOf(d)
+  const active = d.board.tracks.filter(t => !t.backlog && !t.archived)
+  const going = active.filter(started).length
+  const backlogN =
+    d.board.tracks.filter(t => t.backlog && !t.archived).length +
+    d.board.tracks.filter(t => !t.archived).flatMap(t => t.steps).filter(x => x.backlog).length
+  const off = d.board.secondModel?.off === true
+  // Two words side by side, the one in force in brackets: Focus | Full, Manual | Priority, List | Days | Chains.
+  const choice = <T extends string>(key: string, options: [T, string][], now: T, on: ((v: T) => void) | undefined) =>
+    options.map(([v, label]) =>
+      Btn(
+        els,
+        d,
+        { key: `${key}-${v}`, plain: true, onPress: () => on?.(v) },
+        now === v ? `[${label}]` : ` ${label} `,
+        now === v ? <Text><Text bold>{`[${label}]`}</Text></Text> : <Text><Text dimColor>{` ${label} `}</Text></Text>,
+      ),
+    )
+  const label = (text: string) => <Text dimColor>{text.padEnd(8)}</Text>
   return (
     <Box key="header-wrap" flexDirection="column">
-    {picker}
-    {confirm}
-    <Box key="header" flexDirection="row" gap={1} marginBottom={1}>
-      <Text bold>Roadmap</Text>
-      {tab('tracks', 'Tracks')}
-      {tab('days', 'Days')}
-      {tab('chains', 'Chains')}
-      {tab(
-        'backlog',
-        `Backlog ${d.board.tracks.filter(t => t.backlog && !t.archived).length + d.board.tracks.filter(t => !t.archived).flatMap(t => t.steps).filter(x => x.backlog).length}`,
-      )}
-      {tab('done', `Done ${d.board.tracks.filter(t => t.archived && trackDone(t)).length}`)}
-      <Box flexGrow={1} />
-      {/* Copies what the tab shows, as Markdown, and says which; Chains has its own Copy as Mermaid. */}
-      {d.view === 'chains'
-        ? null
-        : (() => {
-            const label = `⧉ Copy ${d.view === 'tracks' ? 'tracks' : d.view}`
-            return Btn(els, d, { key: 'copy-all', plain: true, onPress: (press: any) => d.onCopyAll(press?.surface ?? 'desktop') }, label, <Text><Text dimColor>{label}</Text></Text>)
-          })()}
-    </Box>
+      <Box key="title" flexDirection="row" gap={1} marginBottom={1}>
+        <Text bold>Roadmap</Text>
+        <Box flexGrow={1} />
+        {full
+          ? Btn(
+              els,
+              d,
+              { key: 'second-model', plain: true, onPress: () => d.onSecondModel?.(off) },
+              off ? '⚖ 2nd model: off' : '⚖ 2nd model: on',
+              <Text><Text dimColor>{off ? '⚖ 2nd model: off' : '⚖ 2nd model: on'}</Text></Text>,
+            )
+          : null}
+        {full && shape !== 'chains'
+          ? (() => {
+              const label = `⧉ Copy ${shape === 'days' ? 'days' : state === 'tracks' || state === 'todo' ? 'tracks' : state}`
+              return Btn(els, d, { key: 'copy-all', plain: true, onPress: (press: any) => d.onCopyAll(press?.surface ?? 'desktop') }, label, <Text><Text dimColor>{label}</Text></Text>)
+            })()
+          : null}
+        {choice('mode', [['focus', 'Focus'], ['full', 'Full']], full ? 'full' : 'focus', d.onMode)}
+      </Box>
+      {picker ? (
+        <Box key="project-row" flexDirection="row" gap={1}>
+          {label('Project')}
+          {picker}
+        </Box>
+      ) : null}
+      {confirm}
+      <Box key="header" flexDirection="row" gap={1} marginBottom={1}>
+        {label('Tracks')}
+        {tab('tracks', `In progress ${going}`)}
+        {tab('todo', `To do ${active.length - going}`)}
+        {tab('backlog', `Backlog ${backlogN}`)}
+        {tab('done', `Done ${d.board.tracks.filter(t => t.archived && trackDone(t)).length}`)}
+      </Box>
+      {off ? (
+        <Box key="second-off" flexDirection="row" gap={1} marginBottom={1}>
+          {Line(els, 'second-off-line', [
+            { text: '⚖↓ ', color: 'warning' },
+            { text: 'No second model — steps that ask for a cross-model review take a fresh chat\'s review', main: true, dim: true },
+          ])}
+        </Box>
+      ) : null}
+      {full && (state === 'tracks' || state === 'todo') ? (
+        <Box key="shape-row" flexDirection="row" gap={1} marginBottom={1}>
+          {label('View')}
+          {choice('shape', [['list', 'List'], ['days', 'Days'], ['chains', 'Chains']], shape, v => {
+            // A stored Days or Chains tab gives way to the shape the person picks now.
+            if (d.view === 'days' || d.view === 'chains') d.onView('tracks')
+            d.onShape?.(v)
+          })}
+          {shape === 'list' ? <Text dimColor>{'   Sort'}</Text> : null}
+          {shape === 'list' ? choice('sort', [['manual', 'Manual'], ['priority', 'Priority']], d.sort ?? 'manual', d.onSort) : null}
+        </Box>
+      ) : null}
     </Box>
   )
 }
@@ -647,7 +761,52 @@ function shelvedNote(d: PaneData, st: RoadmapStep): { text: string; dim: true }[
 function needsYou(els: Els, d: PaneData) {
   const { Box, Text, Button } = els
   const needs = attention(d.board)
-  if (needs.awaiting.length + needs.failed.length + needs.stale.length + needs.brokenMoves.length + needs.unblocked.length === 0) return null
+  const order = d.board.proposedOrder
+  // No Codex found and steps that wait for another model: say once that the person can turn it off.
+  const crossWaiting =
+    d.codexInstalled === false && !d.board.secondModel && !d.hintDismissed
+      ? d.board.tracks.filter(t => !t.archived && !t.backlog).flatMap(t => t.steps).filter(s => s.review?.required && s.review.independence === 'cross-model' && s.reviewState !== 'satisfied' && s.reviewState !== 'reviewed' && !s.backlog && s.status !== 'done' && s.status !== 'skipped' && s.status !== 'moved').length
+      : 0
+  if (needs.awaiting.length + needs.failed.length + needs.stale.length + needs.brokenMoves.length + needs.unblocked.length === 0 && !order && !crossWaiting) return null
+  const extra = (
+    <Box key="needs-extra" flexDirection="column">
+      {order ? (
+        <Box key="order" flexDirection="column" marginTop={1}>
+          {Line(els, 'order-line', [
+            { text: '↕ ', color: 'suggestion' },
+            { text: `${order.by} proposes an order: `, dim: true },
+            { text: order.tracks.join(' → '), main: true },
+          ])}
+          <Box flexDirection="row" gap={1}>
+            <Text>{'  '}</Text>
+            <Button key="order-ok" variant="primary" onPress={() => d.onOrder?.(order.tracks)}>
+              Accept order
+            </Button>
+            <Button key="order-no" onPress={() => d.onOrder?.([])}>
+              Reject
+            </Button>
+          </Box>
+        </Box>
+      ) : null}
+      {crossWaiting ? (
+        <Box key="no-codex" flexDirection="column" marginTop={1}>
+          {Line(els, 'no-codex-line', [
+            { text: '⚖ ', color: 'warning' },
+            { text: `No second model found here (no Codex) — ${crossWaiting} step${crossWaiting === 1 ? '' : 's'} wait${crossWaiting === 1 ? 's' : ''} for a cross-model review`, main: true },
+          ])}
+          <Box flexDirection="row" gap={1}>
+            <Text>{'  '}</Text>
+            <Button key="no-codex-off" onPress={() => d.onSecondModel?.(false)}>
+              No second model here
+            </Button>
+            <Button key="no-codex-keep" onPress={() => d.onDismissHint?.()}>
+              Keep it
+            </Button>
+          </Box>
+        </Box>
+      ) : null}
+    </Box>
+  )
   const titleOf = (track: string) => d.board.tracks.find(t => t.name === track)?.title ?? track
   return (
     <Box key="attention" flexDirection="column" marginBottom={1}>
@@ -659,6 +818,7 @@ function needsYou(els: Els, d: PaneData) {
         {needs.brokenMoves.length ? <Text color="warning">{`↪ ${needs.brokenMoves.length} move${needs.brokenMoves.length === 1 ? '' : 's'} going nowhere`}</Text> : null}
         {needs.unblocked.length ? <Text color="suggestion">{`▸ ${needs.unblocked.length} unblocked today`}</Text> : null}
       </Box>
+      {extra}
       {needs.brokenMoves.map(st => (
         <Box key={`broken-${st.track}-${st.id}`} flexDirection="column" marginTop={1}>
           {Line(els, `broken-line-${st.track}-${st.id}`, [
@@ -706,7 +866,7 @@ function needsYou(els: Els, d: PaneData) {
             ...shelvedNote(d, st),
           ])}
           {st.reviewPending ? (
-            <Text dimColor wrap="truncate-end">{`   waits for ${whoseReview(st)}${st.review?.independence === 'cross-model' ? ` — a model other than ${family(st.implementer?.actor)} must review it` : ''}${st.reviewState === 'failed' ? `; the last one failed${roundOf(st, st.reviews[st.reviews.length - 1])}` : ''}`}</Text>
+            <Text dimColor wrap="truncate-end">{`   waits for ${whoseReview(st, d.board.secondModel?.off)}${st.review?.independence === 'cross-model' && !d.board.secondModel?.off ? ` — a model other than ${family(st.implementer?.actor)} must review it` : ''}${st.reviewState === 'failed' ? `; the last one failed${roundOf(st, st.reviews[st.reviews.length - 1])}` : ''}`}</Text>
           ) : st.reviewState === 'reviewed' && st.passedReview ? (
             <Text dimColor wrap="truncate-end">{`   ⚖ ${st.passedReview.verdict} by ${st.passedReview.actor}${st.passedReview.via ? ` (${st.passedReview.via})` : ''}${roundOf(st, st.passedReview)}${declaredText(st.passedReview) ? ` · ${declaredText(st.passedReview)}` : ''}${st.passedReview.evidence ? ` — ${st.passedReview.evidence}` : ''}`}</Text>
           ) : st.proposed === 'moved' ? (
@@ -740,7 +900,7 @@ function needsYou(els: Els, d: PaneData) {
                   : st.reviewPending
                     ? st.reviewState === 'failed'
                       ? 'Confirm despite the failed review'
-                      : `Confirm without ${whoseReview(st)}`
+                      : `Confirm without ${whoseReview(st, d.board.secondModel?.off)}`
                     : 'Confirm ✓'}
             </Button>
             )}
@@ -825,12 +985,25 @@ function byProject(d: PaneData, tracks: RoadmapTrack[]): { key: string | undefin
 
 function tracksView(els: Els, d: PaneData) {
   const { Box, Text } = els
-  const q = (d.search ?? '').trim()
+  const q = d.mode === 'full' ? (d.search ?? '').trim() : ''
   if (!q) {
-    const groups = byProject(d, d.board.tracks.filter(t => !t.backlog && !t.archived))
+    // With nothing started yet, In progress shows what there is to do rather than an empty list.
+    const asked = stateOf(d) === 'todo' ? 'todo' : 'tracks'
+    const fallback = asked === 'tracks' && openTracks(d, 'tracks').length === 0
+    const shown = openTracks(d, fallback ? 'todo' : asked)
+    const groups = byProject(d, shown)
     const named = groups.some(g => g.key !== undefined)
+    if (!shown.length) {
+      return [
+        d.mode === 'full' ? searchBox(els, d) : null,
+        <Text key="none-here" dimColor>
+          {asked === 'tracks' ? 'No open tracks.' : 'Nothing waits to start: every open track has begun (In progress).'}
+        </Text>,
+      ]
+    }
     return [
-      searchBox(els, d),
+      d.mode === 'full' ? searchBox(els, d) : null,
+      fallback ? <Text key="none-started" dimColor>Nothing has started yet — the tracks to do:</Text> : null,
       ...groups.map(g => (
         <Box key={`group-${g.key ?? '-'}`} flexDirection="column">
           {named ? (
@@ -839,7 +1012,8 @@ function tracksView(els: Els, d: PaneData) {
               <Text dimColor>{`${g.tracks.length} track${g.tracks.length === 1 ? '' : 's'}`}</Text>
             </Box>
           ) : null}
-          {g.tracks.map(t => trackCard(els, d, t, undefined, g.tracks))}
+          {/* Moving a track up or down means something only where the person's order is what shows. */}
+          {g.tracks.map(t => trackCard(els, d, t, undefined, d.mode === 'full' && d.sort !== 'priority' ? g.tracks : undefined))}
         </Box>
       )),
     ]
@@ -880,7 +1054,7 @@ function trackCard(els: Els, d: PaneData, t: RoadmapTrack, only?: Set<string>, s
   const blocked = active.filter(s => s.status === 'blocked').length
   const running = t.steps.filter(s => s.status === 'running').length
   const awaiting = t.steps.filter(s => s.status === 'awaiting').length
-  const lowered = t.steps.filter(s => s.lowered).length
+  const lowered = t.steps.filter(s => s.lowered || s.passedReview?.noSecondModel).length
   const live = d.board.sessions.filter(s => s.isLive && s.track === t.name).length
   const chips = [
     running ? `◐ ${running}` : '',
@@ -1099,6 +1273,7 @@ function stepRow(els: Els, d: PaneData, t: RoadmapTrack, s: RoadmapStep) {
             ]
           : []),
         ...(s.lowered ? [{ text: `  ⚖↓ ${policyShort(s.lowered.to)}`, color: 'warning' }] : []),
+        ...(s.passedReview?.noSecondModel ? [{ text: '  ⚖↓ no 2nd model', color: 'warning' }] : []),
         ...(s.findingsOpen ? [{ text: '  findings: fixes unreviewed', color: 'warning' }] : []),
         ...(t.next === ref ? [{ text: '  ▸ next', color: 'suggestion' }] : []),
         ...(s.unblocks ? [{ text: `  ⇢${s.unblocks}`, dim: true }] : []),
@@ -1281,38 +1456,74 @@ function reviewPicker(els: Els, d: PaneData, t: RoadmapTrack, s: RoadmapStep) {
   )
 }
 
+/** An agent with no sign of life for this long is listed as older, not as working. */
+export const AGENT_QUIET_MS = 24 * 3600_000
+
+/**
+ * Who works now: the live chats and their running agents. An agent whose chat has given no sign for a day
+ * is not working any more, whatever its last word was (its end was never written): it is counted as older.
+ * Focus says it in one line; Full opens it on demand.
+ */
 function liveSection(els: Els, d: PaneData) {
   const { Box, Text } = els
   const sessions = d.board.sessions.filter(s => s.isLive && workingIn(d.board, s))
-  const agents = d.board.agents.filter(a => a.status === 'running')
-  if (sessions.length + agents.length === 0) return null
+  const lastSign = (a: { session: string; startedAt: number }) => Math.max(a.startedAt, d.board.sessions.find(s => s.id === a.session)?.lastAt ?? 0)
+  const running = d.board.agents.filter(a => a.status === 'running')
+  const agents = running.filter(a => d.now - lastSign(a) < AGENT_QUIET_MS)
+  const older = running.length - agents.length
+  if (sessions.length + agents.length + older === 0) return null
+  const counts = `${sessions.length} session${sessions.length === 1 ? '' : 's'} · ${agents.length} agent${agents.length === 1 ? '' : 's'}`
+  if (d.mode !== 'full') {
+    if (sessions.length + agents.length === 0) return null
+    return (
+      <Box key="live" marginTop={1}>
+        <Text dimColor>{`${counts} working · Full shows more`}</Text>
+      </Box>
+    )
+  }
+  const open = d.liveOpen === true
   return (
     <Box key="live" flexDirection="column" marginTop={1}>
-      <Text bold>{`Working now  ${sessions.length} sessions · ${agents.length} agents`}</Text>
-      {sessions.map(s =>
-        Row(
+      <Box key="live-head" flexDirection="row" gap={1}>
+        {Btn(
           els,
-          `s-${s.id}`,
-          Line(els, `s-line-${s.id}`, [
-            { text: '● ', color: 'warning' },
-            { text: `${s.title}${s.id === d.me ? ' (this)' : ''}`, main: true },
-          ]),
-          s.activity ? `→ ${s.activity}` : s.track,
-        ),
-      )}
-      {agents.map(a =>
-        Row(
-          els,
-          `a-${a.id}`,
-          Line(els, `a-line-${a.id}`, [
-            { text: '  ◐ ', color: 'warning' },
-            { text: a.description, main: true },
-          ]),
-          [a.step ? `${a.track}/${a.step}` : '', a.activity ? `→ ${a.activity}` : `${duration(d.now - a.startedAt)}`]
-            .filter(Boolean)
-            .join(' · '),
-        ),
-      )}
+          d,
+          { key: 'live-toggle', plain: true, onPress: () => d.onLiveOpen?.(!open) },
+          `${open ? '▾' : '▸'} Working now`,
+          <Text><Text bold>{`${open ? '▾' : '▸'} Working now`}</Text></Text>,
+        )}
+        <Text dimColor>{counts}</Text>
+        <Box flexGrow={1} />
+        {older ? <Text dimColor>{`${older} older hidden`}</Text> : null}
+      </Box>
+      {open
+        ? sessions.map(s =>
+            Row(
+              els,
+              `s-${s.id}`,
+              Line(els, `s-line-${s.id}`, [
+                { text: '● ', color: 'warning' },
+                { text: `${s.title}${s.id === d.me ? ' (this)' : ''}`, main: true },
+              ]),
+              s.activity ? `→ ${s.activity}` : s.track,
+            ),
+          )
+        : null}
+      {open
+        ? agents.map(a =>
+            Row(
+              els,
+              `a-${a.id}`,
+              Line(els, `a-line-${a.id}`, [
+                { text: '  ◐ ', color: 'warning' },
+                { text: a.description, main: true },
+              ]),
+              [a.step ? `${a.track}/${a.step}` : '', a.activity ? `→ ${a.activity}` : `${duration(d.now - a.startedAt)}`]
+                .filter(Boolean)
+                .join(' · '),
+            ),
+          )
+        : null}
     </Box>
   )
 }
@@ -1476,40 +1687,53 @@ function doneView(els: Els, d: PaneData) {
   )
 }
 
+/**
+ * The backlog by track: each group its count, folded until opened. A track set aside whole is one group with
+ * its own card (where it is restored); a step meant to be worked on in such a track is pointed out, since the
+ * list does not show it.
+ */
 function backlogView(els: Els, d: PaneData) {
   const { Box, Text } = els
-  const shelved = d.board.tracks.filter(t => !t.archived).flatMap(t => t.steps.filter(s => s.backlog).map(s => ({ t, s })))
-  shelved.sort((a, b) => byPriority(a.s, b.s))
-  const shelvedTracks = d.board.tracks.filter(t => t.backlog && !t.archived)
-  if (shelved.length === 0 && shelvedTracks.length === 0) {
+  const groups = d.board.tracks
+    .filter(t => !t.archived)
+    .map(t => ({ t, whole: t.backlog, steps: t.steps.filter(s => s.backlog).sort(byPriority), active: t.backlog ? t.steps.filter(s => !s.backlog && (s.status === 'running' || s.status === 'awaiting' || s.status === 'failed' || (s.priority && (s.status === 'todo' || s.status === 'blocked')))).length : 0 }))
+    .filter(g => g.whole || g.steps.length)
+  if (groups.length === 0) {
     return (
       <Box key="backlog" flexDirection="column">
         <Text dimColor>The backlog is empty. Hover a step and press "Backlog" to set it aside; "↺ Restore" brings it back.</Text>
       </Box>
     )
   }
+  const opened = d.blOpen ?? {}
+  const isOpen = (name: string) => opened[name] === true
   return (
     <Box key="backlog" flexDirection="column">
       <Text dimColor>Set aside for later: not counted in progress, not offered to agents as next work until brought back.</Text>
-      {shelvedTracks.length ? (
-        <Box key="bl-tracks" flexDirection="column" marginTop={1}>
-          <Text bold>Tracks</Text>
-          {shelvedTracks.map(t => trackCard(els, d, t))}
-        </Box>
-      ) : null}
-      {shelved.length ? <Text bold>Steps</Text> : null}
-      {(() => {
-        const f = fitSteps(d, (x: { t: RoadmapTrack; s: RoadmapStep; id: string }) => `${x.t.name}/${x.s.id}`, shelved.map(x => ({ ...x, id: `${x.t.name}/${x.s.id}` })))
-        return [
-          ...f.shown.map(({ t, s }) => (
-            <Box key={`bl-${t.name}/${s.id}`} flexDirection="column" marginTop={1}>
-              <Text dimColor wrap="truncate-end">{t.title}</Text>
-              {stepRow(els, d, t, s)}
+      <Box key="bl-all" flexDirection="row" gap={2} marginTop={1}>
+        {Btn(els, d, { key: 'bl-open-all', plain: true, onPress: () => d.onBlAll?.(Object.fromEntries(groups.map(g => [g.t.name, true]))) }, 'Open all', <Text><Text dimColor>Open all</Text></Text>)}
+        {Btn(els, d, { key: 'bl-close-all', plain: true, onPress: () => d.onBlAll?.({}) }, 'Close all', <Text><Text dimColor>Close all</Text></Text>)}
+      </Box>
+      {groups.map(g => {
+        const open = isOpen(g.t.name)
+        const count = g.whole ? g.t.steps.length : g.steps.length
+        return (
+          <Box key={`bl-${g.t.name}`} flexDirection="column" marginTop={1}>
+            <Box flexDirection="row" gap={1}>
+              {Btn(
+                els,
+                d,
+                { key: `bl-toggle-${g.t.name}`, plain: true, onPress: () => d.onBlOpen?.(g.t.name, !open) },
+                `${open ? '▾' : '▸'} ${g.t.title}`,
+                <Text><Text bold>{`${open ? '▾' : '▸'} ${g.t.title}`}</Text></Text>,
+              )}
+              <Text dimColor>{`${count}${g.whole ? ' · whole track set aside' : ''}`}</Text>
+              {g.active ? <Text color="warning">{`· ${g.active} active, hidden from the list`}</Text> : null}
             </Box>
-          )),
-          moreLine(els, 'more-backlog', f.hidden),
-        ]
-      })()}
+            {open ? (g.whole ? trackCard(els, d, g.t) : g.steps.map(s => stepRow(els, d, g.t, s))) : null}
+          </Box>
+        )
+      })}
     </Box>
   )
 }
@@ -1574,7 +1798,7 @@ export function drawPane(els: Els, d: PaneData) {
       {stale}
       {d.fit ? (
         <Text key="fit-note" color="warning" wrap="truncate-end">
-          {d.view === 'days'
+          {shapeOf(d) === 'days' && (stateOf(d) === 'tracks' || stateOf(d) === 'todo')
             ? 'Fewer days and lines are shown to fit the pane — ⧉ Copy days lists them all.'
             : d.fit >= 3
               ? 'Too much to draw at once: tracks are folded, open one at a time.'
@@ -1583,16 +1807,16 @@ export function drawPane(els: Els, d: PaneData) {
       ) : null}
       {thisChat(els, d)}
       {needsYou(els, d)}
-      {d.view === 'days'
-        ? daysView(els, d)
-        : d.view === 'chains'
-          ? chainsView(els, d)
-        : d.view === 'backlog'
-          ? backlogView(els, d)
-        : d.view === 'done'
+      {stateOf(d) === 'backlog'
+        ? backlogView(els, d)
+        : stateOf(d) === 'done'
           ? doneView(els, d)
-          : tracksView(els, d)}
-      {d.view === 'tracks' ? liveSection(els, d) : null}
+          : shapeOf(d) === 'days'
+            ? daysView(els, d)
+            : shapeOf(d) === 'chains'
+              ? chainsView(els, d)
+              : tracksView(els, d)}
+      {stateOf(d) === 'tracks' || stateOf(d) === 'todo' ? liveSection(els, d) : null}
     </Box>
   )
 }

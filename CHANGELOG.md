@@ -12,6 +12,20 @@ versions follow [Semantic Versioning](https://semver.org/).
   it, as `**REVISE**`), numbered findings after it; with APPROVED, a numbered line starting with FIXED is no
   finding — and the round says it ran outside the loop. `--codex-home <dir>` names Codex's folder when it ran
   with its own. No log, or no single readable verdict: refused.
+- **Focus or Full.** The pane opens in Focus — the project, the tracks by state, this chat's step, Needs you
+  and the list by priority — and Full adds Days, Chains, the search, Copy, the sort (Manual or Priority),
+  Working now and the second-model switch. The choice is kept.
+- **Tracks by state**: In progress, To do, Backlog and Done, with counts, replace the Tracks / Days / Chains
+  tabs; Days and Chains are Full's views of the open tracks.
+- **No second model at hand**: one switch, the person's only. While it is off, a cross-model step takes a
+  fresh chat's review, and each pass counted that way shows "⚖↓ no 2nd model", also after it is turned
+  back on. Without Codex, Needs you offers the switch once.
+- **An agent proposes an order of tracks** (`mark` with `order`, CLI `mark --order a,b,c`); Needs you
+  offers Accept order or Reject. Nothing moves until the person accepts it.
+- **The backlog by track**: a group per track with its count, folded until opened, Open all / Close all; a
+  track set aside whole says so, and how many of its steps are still meant to be worked on.
+- **Working now** is folded in Full and one line in Focus; a subagent whose chat has given no sign for a day
+  is counted as older and hidden, not as working.
 - **A step meant to be worked on in a track set aside** — `add`, or `mark --backlog false` / a priority —
   now says it shows only under Backlog (not in Tracks or Chains) until the person brings the track back.
 

@@ -356,6 +356,21 @@ export function editAction(ctx: ActionContext, input: Record<string, unknown>): 
 
 /** Report a status, or propose a priority / backlog, for a step or (`<track>/*`) a whole track. */
 export function markAction(ctx: ActionContext, input: Record<string, unknown>): ActionResult {
+  // An order of tracks is only proposed: the person accepts it (or not) in the pane.
+  if (input.order !== undefined) {
+    const raw = Array.isArray(input.order) ? input.order : String(input.order).split(',')
+    const names = [...new Set(raw.map(x => slug(String(x).trim().replace(/^#/, '').replace(/\/\*?$/, ''))).filter(Boolean))]
+    const open = new Set(fold(ctx.events, [], ctx.now).tracks.filter(t => !t.archived).map(t => t.name))
+    const unknown = names.filter(n => !open.has(n))
+    if (unknown.length) return refused(`No open track named ${unknown.join(', ')}. An order names tracks that stand open, first first.`)
+    if (names.length < 2) return refused('An order names two tracks at least, first first.')
+    const ev: RoadmapEvent = { kind: 'triage', at: ctx.now, session: ctx.session, track: '*', order: names, origin: 'agent' }
+    return {
+      ok: true,
+      text: `Proposed an order for ${names.length} tracks: ${names.join(' → ')}. It waits for the person (Needs you → Accept); until then nothing moves, and their own order always stands.`,
+      emit: [ev],
+    }
+  }
   const status =
     STATUSES.includes(input.status as RoadmapStatus) && input.status !== 'awaiting' ? (input.status as RoadmapStatus) : undefined
   const priority =
@@ -634,7 +649,7 @@ export function stepAction(ctx: ActionContext, input: Record<string, unknown>): 
   const lines = [base]
   if (step?.review?.required) {
     const impl = family(step.implementer?.actor ?? ctx.actor)
-    if (step.review.independence === 'cross-model' && impl === 'claude' && ctx.hints?.codexInstalled) {
+    if (step.review.independence === 'cross-model' && impl === 'claude' && ctx.hints?.codexInstalled && !board.secondModel?.off) {
       lines.push(
         // Where a review comes from is the person's call: the mod says what is required and how a verdict
         // gets recorded, never which tool or loop to run.

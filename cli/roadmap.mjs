@@ -25,6 +25,7 @@
 //                                       status, --evidence / --note only add to the step's history
 //                                       (skipped needs --reason; moved needs --to and --reason: the obligation
 //                                       goes to that step, still to be done there; the person confirms)
+//   roadmap mark --order a,b,c          propose an order of tracks, first first (the person accepts it)
 //   roadmap done <ref> --shipped "…" [--evidence …] [--failed] [--follow-up "title[:P1]"]…
 //   roadmap review <ref> --verdict pass|findings|fail [--evidence …] [--note …] [--follow-up "title[:P1]"]…
 //               [--mode standard|adversarial] [--fresh true|false] [--ran-tests true|false]
@@ -387,6 +388,7 @@ switch (command) {
           priority: flags.priority,
           backlog: flags.backlog,
           reopen: yes(flags.reopen),
+          order: flags.order,
         }),
       `roadmap mark ${args[0] ?? ''}`,
     )

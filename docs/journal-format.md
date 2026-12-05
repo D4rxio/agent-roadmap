@@ -10,7 +10,7 @@ Any tool may read it, and append to it under the same rules, so other agents and
   sessions cannot lose each other's updates.
 - The board (tracks, steps, sessions, agents) is computed from all events sorted by `at`. The order in
   which files arrive does not matter, and a duplicate changes nothing. Events of the same millisecond are
-  ordered by kind (`session`, `plan`, `add`, `edit`, `agent`, `agent-end`, `step`, `triage`, `review`),
+  ordered by kind (`setting`, `session`, `plan`, `add`, `edit`, `agent`, `agent-end`, `step`, `note`, `triage`, `review`),
   step reports in the order work goes (`todo`, `running`, `blocked`, `failed`, `skipped`, `moved`, `done`), then
   by their JSON text — every reader folds them the same way.
 - **A worker reports, the person closes.** A worker's `done` on a `checkpoint` step, or on a step that last
@@ -36,6 +36,8 @@ Any tool may read it, and append to it under the same rules, so other agents and
 {"kind":"triage","at":0,"session":"s","track":"api","id":"2.1","priority":"P1","origin":"person"}
 {"kind":"triage","at":0,"session":"s","track":"docs","backlog":true,"origin":"person"}
 {"kind":"triage","at":0,"session":"s","track":"docs","archived":true,"origin":"person"}
+{"kind":"triage","at":0,"session":"s","track":"*","order":["api","docs"],"origin":"agent"}
+{"kind":"setting","at":0,"session":"s","secondModel":false,"origin":"person"}
 {"kind":"review","at":0,"session":"codex-1","track":"api","id":"2.1","actor":"codex","verdict":"pass","evidence":"no findings"}
 ```
 
@@ -105,6 +107,12 @@ Any tool may read it, and append to it under the same rules, so other agents and
   Put away with every step done, skipped or moved, it is done; otherwise abandoned.
 - `rank` (track-level `triage`, the person's only) places a track in the list: tracks sort by it, lowest
   first; a track without one ranks by when it was created.
+- `order` (a `triage` with `track: "*"`) is an order of tracks, first first. An agent's is a proposal that
+  waits for the person; the person's own puts those tracks in that order among the places they hold, and an
+  empty list rejects the proposal. The latest proposal stands until the person's next `order`.
+- `setting` (the person's only) holds settings for the whole roadmap: `secondModel: false` says no second
+  model family is at hand, so a review by another session counts for a cross-model policy while it stands
+  (at the time of the review); such a pass is marked as one. `secondModel: true` takes it back.
 - `done` (track-level `triage`, the person's only, sent with `archived: true`) closes a track as done whatever
   its steps say; `done: false` takes that back (sent when the person abandons or reopens a track).
 - **Projects.** `session`, `plan` and live files may carry `project`: the folder of the main repository the

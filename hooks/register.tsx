@@ -59,6 +59,31 @@ const projectView = atom({ plugin: 'roadmap', key: 'project' } as const, '')
 const chainTrack = atom({ plugin: 'roadmap', key: 'chainTrack' } as const, '')
 const chainDone = atom({ plugin: 'roadmap', key: 'chainDone' } as const, false)
 const search = atom({ plugin: 'roadmap', key: 'search' } as const, '')
+const mode = atom({ plugin: 'roadmap', key: 'mode' } as const, 'focus')
+const sort = atom({ plugin: 'roadmap', key: 'sort' } as const, 'manual')
+const shape = atom({ plugin: 'roadmap', key: 'shape' } as const, 'list')
+const liveOpen = atom({ plugin: 'roadmap', key: 'liveOpen' } as const, false)
+const blOpen = atom({ plugin: 'roadmap', key: 'blOpen' } as const, {} as Record<string, boolean>)
+const hintDismissed = atom({ plugin: 'roadmap', key: 'hintDismissed' } as const, false)
+
+/** Pane settings newer than a running chat's state contract read as their defaults instead of failing. */
+async function paneSettings($: EngineInterface) {
+  const get = async <T,>(f: () => Promise<T>, fallback: T): Promise<T> => {
+    try {
+      return (await f()) ?? fallback
+    } catch {
+      return fallback
+    }
+  }
+  return {
+    mode: await get(() => read($, mode), 'focus'),
+    sort: await get(() => read($, sort), 'manual'),
+    shape: await get(() => read($, shape), 'list'),
+    liveOpen: await get(() => read($, liveOpen), false),
+    blOpen: await get(() => read($, blOpen), {} as Record<string, boolean>),
+    hintDismissed: await get(() => read($, hintDismissed), false),
+  }
+}
 
 /**
  * The project a folder belongs to: its main repository's folder, found through git's common dir so every
@@ -218,6 +243,8 @@ const journal = {
   richButtons: false,
   /** Whether Codex is installed beside Claude: a step that needs a cross-model review can use it. */
   codexInstalled: false,
+  /** Whether the look for Codex has finished: until then nothing is said about it. */
+  codexChecked: false,
   /** The project this chat works in (its main repository's folder). */
   project: undefined as string | undefined,
   /** The folder that project was found from. */
@@ -538,8 +565,15 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
       })(),
     onCopyAll: surface =>
       void (async () => {
-        // What the tab shows, not the whole roadmap: Tracks, Backlog, Done or Days.
-        const tab = String(await read($, view))
+        // What the tab shows, not the whole roadmap: Tracks, Backlog, Done or Days (Full's view of the tracks).
+        const p = await paneSettings($)
+        const stored = String(await read($, view))
+        const tab =
+          stored === 'backlog' || stored === 'done'
+            ? stored
+            : stored === 'days' || (p.mode === 'full' && p.shape === 'days')
+              ? 'days'
+              : 'tracks'
         const text = viewMarkdown(forProject(await read($, board), shown), tab, Date.now(), tz)
         const done = await $.ui.copy({ text, surface: surface as never })
         $.ui.toast(done.isCopied ? `⧉ ${tab === 'tracks' ? 'Tracks' : tab === 'days' ? 'Days' : tab === 'done' ? 'Done' : 'Backlog'} copied` : `Could not copy: ${done.reason}`)
@@ -569,6 +603,27 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
     onArchive: (track, archived, done) => void personArchive($, track, archived, done),
     onTrackDone: (track: string) => void personArchive($, track, true, true),
     onWide: () => void openChains($),
+    ...(await (async () => {
+      const p = await paneSettings($)
+      return {
+        mode: p.mode === 'full' ? ('full' as const) : ('focus' as const),
+        sort: p.sort === 'priority' ? ('priority' as const) : ('manual' as const),
+        shape: p.shape === 'days' || p.shape === 'chains' ? p.shape : ('list' as const),
+        liveOpen: p.liveOpen === true,
+        blOpen: p.blOpen,
+        hintDismissed: p.hintDismissed === true,
+      }
+    })()),
+    onMode: (m: 'focus' | 'full') => void update($, mode, () => m).catch(() => undefined),
+    onSort: (s: 'manual' | 'priority') => void update($, sort, () => s).catch(() => undefined),
+    onShape: (s: 'list' | 'days' | 'chains') => void update($, shape, () => s).catch(() => undefined),
+    onLiveOpen: (open: boolean) => void update($, liveOpen, () => open).catch(() => undefined),
+    onBlOpen: (track: string, open: boolean) => void update($, blOpen, m => ({ ...m, [track]: open })).catch(() => undefined),
+    onBlAll: (open: Record<string, boolean>) => void update($, blOpen, () => open).catch(() => undefined),
+    codexInstalled: journal.codexChecked ? journal.codexInstalled : undefined,
+    onDismissHint: () => void update($, hintDismissed, () => true).catch(() => undefined),
+    onSecondModel: (on: boolean) => void personSecondModel($, on),
+    onOrder: (order: string[]) => void personOrder($, order),
   }
 }
 
@@ -666,6 +721,18 @@ async function personReview($: EngineInterface, track: string, id: string, polic
 async function personTriage($: EngineInterface, track: string, id: string, change: { priority?: RoadmapPriority | null; backlog?: boolean }) {
   await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track, id, ...change, origin: 'person' })
   if (change.backlog !== undefined) $.ui.toast(change.backlog ? `→ ${track}/${id} moved to backlog` : `↺ ${track}/${id} restored`)
+}
+
+/** The person accepts an agent's order of tracks (the list) or rejects it (an empty list). */
+async function personOrder($: EngineInterface, order: string[]) {
+  await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track: '*', order, origin: 'person' })
+  $.ui.toast(order.length ? `↕ ${order.length} tracks reordered` : 'Proposed order rejected')
+}
+
+/** The person says whether a second model family is at hand for cross-model reviews. */
+async function personSecondModel($: EngineInterface, on: boolean) {
+  await emit($, { kind: 'setting', at: Date.now(), session: journal.me, secondModel: on, origin: 'person' })
+  $.ui.toast(on ? '⚖ Second model on: cross-model reviews need another model again' : '⚖ No second model: a fresh chat reviews cross-model steps')
 }
 
 async function personTrackTriage($: EngineInterface, track: string, change: { priority?: RoadmapPriority | null; backlog?: boolean; rank?: number }) {
@@ -800,6 +867,7 @@ export const register: Register = on => {
     journal.richButtons = !!engine && versionAtLeast(engine.base ?? engine.version, '2.1.295')
     const which = await $.process.run(['which', 'codex']).catch(() => undefined)
     journal.codexInstalled = which?.exitCode === 0 && !!which.stdout.trim()
+    journal.codexChecked = which !== undefined
     journal.root = e.cwd || undefined
     journal.project = e.cwd ? await detectProject($, e.cwd).catch(() => (transientProject(e.cwd) ? undefined : e.cwd)) : undefined
     await update($, tzOffset, () => 0)
@@ -960,11 +1028,13 @@ export const register: Register = on => {
         'proposes leaving a step out — not blocked, not failed, just not going to be done; the person confirms it. ' +
         'Status "moved" (with `to`, the step that now carries it, and a `reason`) proposes handing a step\'s obligation ' +
         'to another step — the work still has to be done, there; its dependents then wait on that step, and its review ' +
-        'policy goes with it. The person confirms it.',
+        'policy goes with it. The person confirms it. `order` (with no step) proposes an order of tracks, first ' +
+        'first, when the person asks for one: nothing moves until they accept it in the pane.',
       inputSchema: {
         type: 'object',
         properties: {
           step: { type: 'string' },
+          order: { type: 'array', items: { type: 'string' }, description: 'Track names, first first: a proposed order of tracks (no step).' },
           status: { type: 'string', enum: STATUSES.filter(x => x !== 'awaiting') },
           priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3', 'none'] },
           backlog: { type: 'boolean' },
@@ -978,7 +1048,6 @@ export const register: Register = on => {
           evidence: { type: 'string', description: 'What shows it: tests passed, commit, PR, measurement.' },
           note: { type: 'string', description: 'A few words: blocker, next step.' },
         },
-        required: ['step'],
       },
     })
     const brief = {

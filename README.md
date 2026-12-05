@@ -95,6 +95,17 @@ or let it read and update one as it works. The pane opens on its own in the desk
 
 ### The pane
 
+**Focus or Full.** The title row switches between them, and the choice is kept. **Focus** (the default)
+shows what matters now: the project, the tracks by state, this chat's step, Needs you and the list, ordered
+by priority (the most urgent open step first, then the most open steps), with one line saying how many
+chats and agents work now. **Full** adds every view and control: Days and Chains, the search, Copy, the
+sort (**Manual** — where you put the tracks — or **Priority**), Working now, and the **⚖ 2nd model** switch.
+
+**Tracks by state.** Below the project row, **In progress** (tracks where some step has started),
+**To do** (open tracks where nothing has), **Backlog** and **Done**, each with its count. With nothing
+started yet, In progress shows the tracks to do. In Full, **View** shows the open tracks as a **List**, as
+**Days** or as **Chains**.
+
 - **Tracks.** One card per workstream: progress bar (done, awaiting you, running, blocked), recent
   momentum ("yesterday +3 · moved 14:02"), the step to pick up next (**▸ next 2.3**: not waiting on
   anything, nobody on it, most urgent then most unblocking) and its longest open chain (**chain 4**, in
@@ -116,9 +127,9 @@ or let it read and update one as it works. The pane opens on its own in the desk
     it, but they never lose it.
   - **⧉ Copy as Markdown** copies one track; the header's **⧉ Copy tracks / backlog / done / days** copies
     what the tab shows.
-- **Days.** Steps done per day over the last two weeks, and what happened each day: done, started,
+- **Days** (Full). Steps done per day over the last two weeks, and what happened each day: done, started,
   sessions, agents.
-- **Chains.** One track at a time — this chat's by default, the others a click away — as boxes and arrows
+- **Chains** (Full). One track at a time — this chat's by default, the others a click away — as boxes and arrows
   read top to bottom: the road ahead (finished steps that lead to nothing open are folded away), each
   dependency drawn once, the steps of other tracks it touches dashed, the next step outlined, the longest
   open chain in bold, this chat's step ringed in orange and named above the diagram (a text tree in the
@@ -129,13 +140,17 @@ or let it read and update one as it works. The pane opens on its own in the desk
 - **Done, Backlog, Abandoned.** A track is **✓ Done** when every step is done, skipped or moved — done
   is done, whatever was decided on the way — and **Close** puts it in the **Done** tab. You can also close
   one as done yourself, open steps and all. **Backlog** is what will be done later (**↺ Restore** brings it
-  back). **Abandon** drops an unfinished track; it shows where it stopped (`closed at 40%`) under
+  back); it lists each track's set-aside steps as a group with its count, folded until opened (**Open all** /
+  **Close all**), and a track set aside whole as one group that says so — and how many of its steps are
+  still meant to be worked on, since the list does not show them. **Abandon** drops an unfinished track; it shows where it stopped (`closed at 40%`) under
   Abandoned in the Done tab. **↺ Reopen** and **↺ Resume** bring a track back.
 - **A track's actions** wait under **⋯** (shown on hover): Done ✓, Backlog, Abandon, **↑ Up · ↓ Down ·
   ⤒ Top**, Priority, one **⌂ <project>** per place it can go, Copy title — so they never crowd the title out.
 - **One order, like a kanban board.** Tracks are grouped under their project (this chat's first, tracks
-  in no project last) and stay where you put them, the same in every chat: nothing an agent does moves
-  them. A priority shows on the track only once set, in its colour (P0 red, P1 orange, P2 blue, P3 grey).
+  in no project last) and, in Full with Manual, stay where you put them, the same in every chat: nothing an
+  agent does moves them. An agent may **propose** an order when you ask for one (`mark` with `order`);
+  it waits in Needs you — **↕ … proposes an order: a → b → c** — until you **Accept order** (those tracks
+  take, in that order, the places they hold) or **Reject** it. A priority shows on the track only once set, in its colour (P0 red, P1 orange, P2 blue, P3 grey).
 - **Projects.** Tracks belong to the repository they were laid out from (worktrees count as one). A
   folder that is no project — a spare folder the app starts a chat in, a scratchpad, anything under the
   temporary folders, Codex's chat folders — never makes one: a chat there still works on its track, and
@@ -152,7 +167,9 @@ or let it read and update one as it works. The pane opens on its own in the desk
   **⋯** offers the same: **Confirm move → <target>** or **Confirm skip**, with the reason, and **Reject**.
   **▸ Unblocked today** lists steps that became free to start in the last day — the last step they waited
   on closed, perhaps in another track — so a stage that may begin is not missed.
-- **Working now.** Live sessions and subagents and what each one is doing this moment.
+- **Working now** (Full, folded until opened). Live sessions and subagents and what each one is doing this
+  moment. A subagent whose chat has given no sign for a day is not working any more, whatever its last word
+  was: it is counted as older and hidden.
 - **↻ Roadmap updated.** A chat keeps the plugin code it started with. When the plugin's files on disk
   change (a working copy, or a folder in `CLAUDE_CODE_PLUGIN_DIRS`), the pane and the band say so, with a
   button that copies `/reload-plugins`: run it to load the new code in place, or restart the chat. A marketplace update installs into a new folder, which a running chat does
@@ -183,6 +200,14 @@ counts such steps. No plan or agent changes a policy you set. A reviewer says wh
 (adversarial or standard), `fresh` (no implementation context), `ran_tests` — and that shows beside its
 verdict; nothing checks it, so a review that declares less than its policy asks is pointed out, not
 refused. A pass **with findings** shows "fixes not reviewed again" until a new round passes.
+
+**No second model at hand.** Without Codex (or another model family) a cross-model step could only wait,
+or be lowered one by one. Full's **⚖ 2nd model: on / off** says it once for the whole roadmap — your word
+only, never an agent's. While it is off, a step that asks for a cross-model review takes a review from a
+fresh chat (not the one that did the work), the pane says so in a line under the header, and each pass
+counted that way shows **⚖↓ no 2nd model** (its track counts it) — also after you turn it back on, so it
+stays clear which steps passed a weaker check. When Codex is not found here and steps wait for another
+model, Needs you offers **No second model here** once (or **Keep it**); nothing is switched for you.
 
 **A Codex review that cannot write.** When Codex reviews in a read-only sandbox — as
 [claudex-loop](https://github.com/chaseai-yt/claudex-loop) runs it — it cannot write the roadmap. The host

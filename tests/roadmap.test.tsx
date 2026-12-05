@@ -113,10 +113,13 @@ test('sessions share one board through the journal; an agent ticks its step', as
     await ui.press({ key: 'fold-api' })
     expect(await ui.find({ text: /Map endpoints/ })).toBe(undefined)
     await ui.press({ key: 'fold-api' })
-    await ui.press({ key: 'view-days' })
+    // Days is a view of Full.
+    await ui.press({ key: 'mode-full' })
+    await ui.press({ key: 'shape-days' })
     expect(await ui.find({ text: /Today/ })).toBeDefined()
     expect(await ui.find({ text: /api\/1\.1 Map endpoints/ })).toBeDefined()
-    await ui.press({ key: 'view-tracks' })
+    await ui.press({ key: 'shape-list' })
+    await ui.press({ key: 'mode-focus' })
     await ui.unmount()
   }
 })
@@ -442,7 +445,8 @@ test('a pane too big to draw is drawn tighter, never past the engine size limit'
     expect(JSON.stringify(await ui.drawn()).length).toBeLessThan(100_000)
     expect(await ui.find({ text: /Long lists are cut to fit the pane/ })).toBeDefined()
     expect(await ui.find({ text: /… \d+ more steps — the search finds any of them/ })).toBeDefined()
-    // Still alive: other presses work, and the search reaches a step that was cut.
+    // Still alive: other presses work, and the search (in Full) reaches a step that was cut.
+    await ui.press({ key: 'mode-full' })
     await ui.input({ key: 'search', text: 'number 250', kind: 'change' })
     expect(await ui.find({ text: /Step number 250 / })).toBeDefined()
     await ui.input({ key: 'search', text: '', kind: 'change' })
@@ -592,6 +596,7 @@ test('from the pane: the chip raises priority, ⤓ sets a step aside, the Backlo
   expect(await ui.find({ text: /0\/1/ })).toBeDefined()
   expect(await ui.find({ text: /Backlog 1/ })).toBeDefined()
   await ui.press({ key: 'view-backlog' })
+  await ui.press({ key: 'bl-toggle-api' })
   expect(await ui.find({ text: /1\.1 {2}Map endpoints/ })).toBeDefined()
   await ui.press({ key: 'shelve-api/1.1' })
   expect(await ui.find({ text: /backlog is empty/ })).toBeDefined()
@@ -673,6 +678,8 @@ test('from the pane: a track goes to the backlog tab and is restored from there'
     expect(await ui.find({ text: /API v2/ })).toBe(undefined)
     await ui.press({ key: 'view-backlog' })
     expect(await ui.find({ text: /API v2/ })).toBeDefined()
+    // Each track's backlog is a group, folded until opened.
+    await ui.press({ key: 'bl-open-all' })
     await ui.press({ key: 'trestore-api' })
     expect(await ui.find({ text: /backlog is empty/ })).toBeDefined()
     await ui.press({ key: 'view-tracks' })
@@ -1170,7 +1177,8 @@ test('Copy puts a track title, or a step as "#track/id title", on the clipboard 
   await ui.press({ key: 'scopy-api/1.2' })
   expect(copied.at(-1)).toBe('#api/1.2 Pagination')
   expect(await ui.find({ text: /Map endpoints/ })).toBeDefined()
-  // The header's Copy copies what the tab shows, and says which.
+  // The header's Copy (in Full) copies what the tab shows, and says which.
+  await ui.press({ key: 'mode-full' })
   await ui.press({ key: 'copy-all' })
   expect(copied.at(-1)).toContain('## API v2')
   await ui.press({ key: 'view-backlog' })
@@ -1180,9 +1188,10 @@ test('Copy puts a track title, or a step as "#track/id title", on the clipboard 
   await ui.press({ key: 'view-done' })
   await ui.press({ key: 'copy-all' })
   expect(copied.at(-1)).toBe('Nothing closed yet.')
-  await ui.press({ key: 'view-chains' })
-  expect(await ui.find({ key: 'copy-all' })).toBe(undefined)
   await ui.press({ key: 'view-tracks' })
+  await ui.press({ key: 'shape-chains' })
+  expect(await ui.find({ key: 'copy-all' })).toBe(undefined)
+  await ui.press({ key: 'shape-list' })
   await ui.unmount()
 })
 
@@ -1480,10 +1489,9 @@ test('from the pane: close a finished track, abandon an unfinished one, find the
     // The step left running for hours is stale: Needs you offers it back to todo.
     expect(await ui.find({ text: /1 stale/ })).toBeDefined()
     if (surface === 'desktop') {
-      await ui.press({ key: 'stale-todo-web-1' })
-      expect(await ui.find({ text: /stale/ })).toBe(undefined)
-      // Moving a track: the first one cannot go up; the second goes to the top, by the person's word, and
-      // the row stays open for the next press.
+      // Moving a track (Full, Manual): the first one cannot go up; the second goes to the top, by the
+      // person's word, and the row stays open for the next press.
+      await ui.press({ key: 'mode-full' })
       await ui.press({ key: 'tmenu-api' })
       expect(await ui.find({ key: 'tup-api' })).toBe(undefined)
       await ui.press({ key: 'tmenu-web' })
@@ -1491,6 +1499,8 @@ test('from the pane: close a finished track, abandon an unfinished one, find the
       expect([...files.values()].some(t => t.includes('"track":"web"') && t.includes('"rank":') && t.includes('"origin":"person"'))).toBe(true)
       expect(await ui.find({ key: 'tdown-web' })).toBeDefined()
       expect(await ui.find({ key: 'tup-web' })).toBe(undefined)
+      await ui.press({ key: 'stale-todo-web-1' })
+      expect(await ui.find({ text: /stale/ })).toBe(undefined)
     }
     await ui.unmount()
   }
@@ -2344,6 +2354,9 @@ test('the pane keeps a way to every project, shows only its own chats, and offer
   expect(await ui.find({ text: /waits on api\/1 \(in project api\)/ })).toBeDefined()
   // All shows the other chat, and the dependency still says it lies in another project.
   await ui.press({ key: 'proj-all' })
+  // Working now lists the chats in Full, opened.
+  await ui.press({ key: 'mode-full' })
+  await ui.press({ key: 'live-toggle' })
   expect(await ui.find({ text: /A chat in api/ })).toBeDefined()
   expect(await ui.find({ text: /waits on api\/1 \(in project api\)/ })).toBeDefined()
   await ui.unmount()
@@ -2389,8 +2402,9 @@ test('the search above the tracks finds tracks and steps, ignoring case and acce
     expect(await ui.find({ text: /Web app/ })).toBeDefined()
     expect(await ui.find({ text: /Old gesla work/ })).toBe(undefined)
     expect(await ui.find({ text: /Zażółć/ })).toBe(undefined)
-    // Typing narrows as it goes: the matching step shows, opened; another track's title matches too,
-    // even archived — a search looks everywhere.
+    // Typing (in Full) narrows as it goes: the matching step shows, opened; another track's title matches
+    // too, even archived — a search looks everywhere.
+    await ui.press({ key: 'mode-full' })
     await ui.input({ key: 'search', text: 'gesla', kind: 'change' })
     expect(await ui.find({ text: /Zażółć gęślą jaźń/ })).toBeDefined()
     expect(await ui.find({ text: /Fence/ })).toBe(undefined)
@@ -2435,7 +2449,7 @@ test('a chat older than some state keys still draws the pane and the band', asyn
   on('clock.every', () => ({ value: undefined }))
   on('session.start', (_$, e) => e)
   // This chat's state contract predates these keys: reading or writing them is refused.
-  const newer = ['focus', 'phaseOpen', 'editing', 'project', 'outdated', 'search']
+  const newer = ['focus', 'phaseOpen', 'editing', 'project', 'outdated', 'search', 'mode', 'sort', 'shape', 'liveOpen', 'blOpen', 'hintDismissed']
   on('state.get', (_$, e: any, next: any) => (newer.includes(e.key) ? { deny: `no state key ${e.key}` } : next(e)))
   on('state.set', (_$, e: any, next: any) => (newer.includes(e.key) ? { deny: `no state key ${e.key}` } : next(e)))
   await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
@@ -2446,8 +2460,8 @@ test('a chat older than some state keys still draws the pane and the band', asyn
   // Folding a phase and pinning write newer keys: refused quietly, the pane keeps working.
   await ui.press({ key: 'fold-api' })
   expect(await ui.find({ text: /Fence/ })).toBeDefined()
-  // Searching writes a newer key too: refused quietly, the tracks stay as they were.
-  await ui.input({ key: 'search', text: 'nothing like it', kind: 'change' })
+  // Switching to Full writes a newer key too: refused quietly, the pane stays in Focus and keeps working.
+  await ui.press({ key: 'mode-full' })
   expect(await ui.find({ text: /API v2/ })).toBeDefined()
   await ui.unmount()
   const band = await $.ui.mount({
@@ -2717,7 +2731,8 @@ test('a chain too large for the drawing element reads as text instead', async ($
   on('session.start', (_$, e) => e)
   await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'view-chains' })
+  await ui.press({ key: 'mode-full' })
+  await ui.press({ key: 'shape-chains' })
   expect(await ui.find({ text: /Too large to draw here/ })).toBeDefined()
   expect(await ui.find({ text: /big\/0 Step number 0/ })).toBeDefined()
   await ui.unmount()
@@ -2768,7 +2783,8 @@ test('the Chains tab draws the graph (a text tree in the terminal) and copies it
   files.set('/home/t/.claude/roadmap/events/1001-o-x.json', JSON.stringify({ kind: 'plan', at: 1001, session: 's', track: 'web', title: 'Web', phases: [{ name: 'P', steps: [{ id: '1', title: 'Page', review: off }, { id: '2', title: 'Form', blockedBy: ['1'], review: off }] }] }))
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    await ui.press({ key: 'view-chains' })
+    await ui.press({ key: 'mode-full' })
+  await ui.press({ key: 'shape-chains' })
     expect(await ui.find({ text: /\[api\]/ })).toBeDefined()
     if (surface === 'terminal') expect(await ui.find({ text: /web\/2 Form/ })).toBe(undefined)
     await ui.press({ key: 'chain-track-1' })
@@ -2791,10 +2807,12 @@ test('the Chains tab draws the graph (a text tree in the terminal) and copies it
   }
   // Pinned to api/2, the tab says where this chat stands in the chain.
   const pinned = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pinned.press({ key: 'shape-list' })
   await pinned.press({ key: 'fold-api' })
   await pinned.press({ key: 'smenu-api/2' })
   await pinned.press({ key: 'pin-api/2' })
-  await pinned.press({ key: 'view-chains' })
+  await pinned.press({ key: 'mode-full' })
+  await pinned.press({ key: 'shape-chains' })
   expect(await pinned.find({ text: /● this chat/ })).toBeDefined()
   expect(await pinned.find({ text: /level 3 of 3/ })).toBeDefined()
   await pinned.press({ key: 'view-tracks' })
@@ -2808,7 +2826,8 @@ test('the Chains tab draws the graph (a text tree in the terminal) and copies it
   files.set('/home/t/.claude/roadmap/events/1002-o-x.json', JSON.stringify({ kind: 'step', at: 1002, session: 'p', track: 'web', id: '1', status: 'done', origin: 'person', actor: 'person' }))
   files.set('/home/t/.claude/roadmap/events/1003-o-x.json', JSON.stringify({ kind: 'step', at: 1003, session: 'p', track: 'web', id: '2', status: 'done', origin: 'person', actor: 'person' }))
   const later = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await later.press({ key: 'view-chains' })
+  await later.press({ key: 'mode-full' })
+  await later.press({ key: 'shape-chains' })
   await later.press({ key: 'chain-track-1' })
   expect(await later.find({ text: /Nothing open in this track's chains: 2 finished steps are folded/ })).toBeDefined()
   await later.press({ key: 'chain-done' })
@@ -3565,4 +3584,139 @@ test('a step meant to be worked on in a set-aside track: add and mark say it sho
   const live = { ...ctx, events: events.slice(0, 1) }
   expect(addAction(live, { track: 'api', title: 'Fix now' }).text).not.toContain('does not show')
   expect(markAction(live, { step: 'api/1', backlog: false }).text).not.toContain('does not show')
+})
+
+test('no second model at hand: a cross-model step takes a fresh chat review, says so, and only the person sets it', async () => {
+  const cross = { required: true, independence: 'cross-model' }
+  const base = [
+    { kind: 'plan', at: 1, session: 's', track: 'api', review: cross, phases: [{ name: 'P', steps: [{ id: '1', title: 'A' }] }] },
+    { kind: 'step', at: 10, session: 'c1', track: 'api', id: '1', status: 'running', actor: 'claude', origin: 'agent' },
+    { kind: 'step', at: 20, session: 'c1', track: 'api', id: '1', status: 'done', actor: 'claude', origin: 'agent' },
+  ] as RoadmapEvent[]
+  const review = (at: number, session: string) => ({ kind: 'review', at, session, track: 'api', id: '1', actor: 'claude', verdict: 'pass' }) as RoadmapEvent
+  const off = (at: number, origin = 'person') => ({ kind: 'setting', at, session: 'p', secondModel: false, origin }) as RoadmapEvent
+  const on = (at: number) => ({ kind: 'setting', at, session: 'p', secondModel: true, origin: 'person' }) as RoadmapEvent
+  const step = (events: RoadmapEvent[]) => fold(events, [], 1000).tracks[0]!.steps[0]!
+  // With a second model: a fresh Claude chat does not count.
+  expect(step([...base, review(30, 'c2')]).reviewState).toBe('missing')
+  // The person says none is at hand: a fresh chat counts, and the pass says so; the implementer's own chat still does not.
+  const s = step([...base, off(5), review(30, 'c2')])
+  expect(s.reviewState).toBe('satisfied')
+  expect(s.status).toBe('done')
+  expect(s.passedReview?.noSecondModel).toBe(true)
+  expect(step([...base, off(5), review(30, 'c1')]).reviewState).toBe('missing')
+  // An agent's word on it changes nothing.
+  expect(step([...base, off(5, 'agent'), review(30, 'c2')]).reviewState).toBe('missing')
+  // Turned back on: a pass written while it was off keeps counting, and keeps its mark; a later one must be another model.
+  const back = step([...base, off(5), review(30, 'c2'), on(40)])
+  expect(back.reviewState).toBe('satisfied')
+  expect(back.passedReview?.noSecondModel).toBe(true)
+  expect(step([...base, off(5), on(25), review(30, 'c2')]).reviewState).toBe('missing')
+  // The brief and the board say it.
+  const board = fold([...base, off(5)], [], 1000)
+  expect(board.secondModel).toEqual({ off: true, at: 5 })
+  expect(brief(board, 'api', '1')).toContain('no second model is at hand')
+  expect(brief(fold([...base, off(5), review(30, 'c2')], [], 1000), 'api', '1')).toContain("no second model: a fresh chat's review")
+})
+
+test('an agent proposes an order of tracks; nothing moves until the person accepts it', async () => {
+  const plan = (track: string, at: number) => ({ kind: 'plan', at, session: 's', track, review: { required: false }, phases: [{ name: 'P', steps: [{ id: '1', title: track }] }] }) as RoadmapEvent
+  const events = [plan('a', 1), plan('b', 2), plan('c', 3)]
+  const ctx = { events, lives: [], now: 10, session: 'c', actor: 'claude', via: 'process', channel: 'cli' as const }
+  expect(markAction(ctx, { order: ['a'] }).ok).toBe(false)
+  expect(markAction(ctx, { order: ['a', 'zz'] }).text).toContain('No open track named zz')
+  const r = markAction(ctx, { order: 'c, a' })
+  expect(r.ok).toBe(true)
+  expect(r.text).toContain('waits for the person')
+  const proposed = fold([...events, ...r.emit], [], 20)
+  expect(proposed.tracks.map(t => t.name)).toEqual(['a', 'b', 'c'])
+  expect(proposed.proposedOrder?.tracks).toEqual(['c', 'a'])
+  // Accepted: c and a swap the places they held; b keeps its own.
+  const accept = { kind: 'triage', at: 30, session: 'p', track: '*', order: ['c', 'a'], origin: 'person' } as RoadmapEvent
+  const after = fold([...events, ...r.emit, accept], [], 40)
+  expect(after.tracks.map(t => t.name)).toEqual(['c', 'b', 'a'])
+  expect(after.proposedOrder).toBe(undefined)
+  // Rejected: nothing moves, the proposal is gone.
+  const reject = { kind: 'triage', at: 30, session: 'p', track: '*', order: [], origin: 'person' } as RoadmapEvent
+  const no = fold([...events, ...r.emit, reject], [], 40)
+  expect(no.tracks.map(t => t.name)).toEqual(['a', 'b', 'c'])
+  expect(no.proposedOrder).toBe(undefined)
+})
+
+test('the pane: Focus by default, Full on demand; tracks by state; Working now folded; the backlog by track; a proposed order and a missing second model come to the person', async ($, on) => {
+  const old = Date.now() - 3 * 24 * 3_600_000
+  const off = { required: false }
+  const events = [
+    { kind: 'plan', at: 1000, session: 's', track: 'api', title: 'API v2', phases: [{ name: 'P', steps: [{ id: '1', title: 'Fence', review: off }, { id: '2', title: 'Gate', review: { required: true, independence: 'cross-model' } }] }] },
+    { kind: 'plan', at: 1001, session: 's', track: 'web', title: 'Web app', phases: [{ name: 'Q', steps: [{ id: '1', title: 'Login page', review: off }] }] },
+    { kind: 'plan', at: 1002, session: 's', track: 'ops', title: 'Ops later', phases: [{ name: 'R', steps: [{ id: '1', title: 'Rotate keys', review: off }, { id: '2', title: 'Urgent one', review: off }] }] },
+    { kind: 'step', at: 1100, session: 's', track: 'api', id: '1', status: 'done', origin: 'person' },
+    { kind: 'triage', at: 1200, session: 'p', track: 'ops', backlog: true, origin: 'person' },
+    { kind: 'triage', at: 1300, session: 'a', track: 'ops', id: '2', priority: 'P1', origin: 'agent' },
+    { kind: 'triage', at: 1400, session: 'a', track: '*', order: ['web', 'api'], origin: 'agent' },
+    { kind: 'agent', at: old, session: 'gone', agentId: 'ag-old', description: 'Forgotten helper', type: 'Explore' },
+  ]
+  const files = new Map<string, string>(events.map((e, i) => [`/home/t/.claude/roadmap/events/${1000 + i}-o-x.json`, JSON.stringify(e)]))
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  // No Codex here.
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-modes' }))
+  on('store.get', () => ({ value: undefined }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // Focus: the states with counts; started tracks in In progress, the rest in To do; no views, no search.
+  expect(await ui.find({ text: /In progress 1/ })).toBeDefined()
+  expect(await ui.find({ text: /To do 1/ })).toBeDefined()
+  expect(await ui.find({ text: /API v2/ })).toBeDefined()
+  expect(await ui.find({ text: /Web app/ })).toBe(undefined)
+  expect(await ui.find({ key: 'shape-days' })).toBe(undefined)
+  expect(await ui.find({ key: 'search' })).toBe(undefined)
+  expect(await ui.find({ text: /Forgotten helper/ })).toBe(undefined)
+  await ui.press({ key: 'view-todo' })
+  expect(await ui.find({ text: /Web app/ })).toBeDefined()
+  // The proposed order waits in Needs you; accepting it is the person's word.
+  expect(await ui.find({ text: /web → api/ })).toBeDefined()
+  await ui.press({ key: 'order-ok' })
+  expect([...files.values()].some(t => t.includes('"order":["web","api"]') && t.includes('"origin":"person"'))).toBe(true)
+  expect(await ui.find({ text: /web → api/ })).toBe(undefined)
+  // No Codex and a step waiting for another model: the person may say no second model is at hand.
+  expect(await ui.find({ text: /No second model found here/ })).toBeDefined()
+  await ui.press({ key: 'no-codex-off' })
+  expect([...files.values()].some(t => t.includes('"kind":"setting"') && t.includes('"secondModel":false'))).toBe(true)
+  expect(await ui.find({ text: /No second model — steps that ask/ })).toBeDefined()
+  expect(await ui.find({ text: /No second model found here/ })).toBe(undefined)
+  // Full: views, sort, the second-model switch; Working now folded, the agent quiet for days counted as older.
+  await ui.press({ key: 'mode-full' })
+  expect(await ui.find({ key: 'shape-days' })).toBeDefined()
+  expect(await ui.find({ key: 'sort-priority' })).toBeDefined()
+  expect(await ui.find({ text: /2nd model: off/ })).toBeDefined()
+  expect(await ui.find({ text: /1 older hidden/ })).toBeDefined()
+  // The backlog by track, folded; a step meant to be worked on in a set-aside track is pointed out.
+  await ui.press({ key: 'view-backlog' })
+  expect(await ui.find({ text: /whole track set aside/ })).toBeDefined()
+  expect(await ui.find({ text: /1 active, hidden from the list/ })).toBeDefined()
+  expect(await ui.find({ text: /Rotate keys/ })).toBe(undefined)
+  await ui.press({ key: 'bl-toggle-ops' })
+  // Opened: the set-aside track's own card, where it is restored.
+  await ui.press({ key: 'fold-ops' })
+  expect(await ui.find({ text: /Rotate keys/ })).toBeDefined()
+  await ui.unmount()
 })

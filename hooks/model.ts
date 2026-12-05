@@ -74,7 +74,7 @@ export function refInText(
  * the latest plan of a track lays it out, the latest word on a step wins
  * (an explicit mark or an agent's start/end), duplicates change nothing.
  */
-const KIND_ORDER: string[] = ['session', 'plan', 'add', 'edit', 'agent', 'agent-end', 'step', 'note', 'triage', 'review']
+const KIND_ORDER: string[] = ['setting', 'session', 'plan', 'add', 'edit', 'agent', 'agent-end', 'step', 'note', 'triage', 'review']
 const STATUS_ORDER: string[] = ['todo', 'running', 'blocked', 'failed', 'skipped', 'moved', 'done']
 
 /**
@@ -107,6 +107,13 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
   const tracks = new Map<string, RoadmapTrack>()
   const sessions = new Map<string, RoadmapSession>()
   const agents = new Map<string, RoadmapAgent>()
+  // The person's word on a second model, in time order: whether one was at hand at a given moment.
+  const secondWords = sorted.filter((e): e is Extract<RoadmapEvent, { kind: 'setting' }> => e.kind === 'setting' && e.origin === 'person' && typeof e.secondModel === 'boolean')
+  const secondOff = (at: number) => {
+    const w = [...secondWords].reverse().find(x => x.at <= at)
+    return w?.secondModel === false
+  }
+  const lastSecond = secondWords[secondWords.length - 1]
   type Word = {
     at: number
     status: RoadmapStatus
@@ -451,7 +458,15 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
       step.reviewRounds = [...(reviews.get(key(t.name, step.id)) ?? [])].sort((a, b) => a.at - b.at)
       step.reviews = step.reviewRounds.filter(r => r.at > since)
       if (step.review?.required) {
-        const counted = step.reviews.filter(r => qualifies(step.review!, step.implementer, r))
+        // With no second model at hand (the person's word, at the time of the review), a cross-model policy
+        // takes a fresh chat's review; such a pass says so wherever it shows.
+        const counted = step.reviews.filter(r => {
+          if (qualifies(step.review!, step.implementer, r)) return true
+          if (step.review!.independence !== 'cross-model' || !secondOff(r.at)) return false
+          if (!qualifies({ ...step.review!, independence: 'other-session' }, step.implementer, r)) return false
+          r.noSecondModel = true
+          return true
+        })
         const latestAt = counted.length ? counted[counted.length - 1]!.at : undefined
         const latest = counted.filter(r => r.at === latestAt)
         // A cross-model pass is a report to the person, never a close: any process here can claim to
@@ -460,7 +475,7 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
           ? 'missing'
           : latest.some(r => r.verdict === 'fail')
             ? 'failed'
-            : step.review.independence === 'cross-model'
+            : step.review.independence === 'cross-model' && !latest.every(r => r.noSecondModel)
               ? 'reviewed'
               : 'satisfied'
         step.passedReview = step.reviewState === 'reviewed' || step.reviewState === 'satisfied' ? latest[latest.length - 1] : undefined
@@ -592,8 +607,29 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
     sessions: [...sessions.values()].sort((a, b) => b.lastAt - a.lastAt),
     agents: [...agents.values()].sort((a, b) => b.startedAt - a.startedAt),
     projects: projectsOf([...tracks.values()], [...sessions.values()]),
+    secondModel: lastSecond ? { off: lastSecond.secondModel === false, at: lastSecond.at } : undefined,
+    proposedOrder: proposedOrder(sorted, tracks, sessions),
     at: now,
   }
+}
+
+/**
+ * The latest order of tracks an agent proposed, while the person has said nothing since: the tracks it
+ * names that still stand open (two at least, or there is nothing to order).
+ */
+function proposedOrder(sorted: RoadmapEvent[], tracks: Map<string, RoadmapTrack>, sessions: Map<string, RoadmapSession>): RoadmapBoard['proposedOrder'] {
+  let found: RoadmapBoard['proposedOrder']
+  for (const e of sorted) {
+    if (e.kind !== 'triage' || !Array.isArray(e.order)) continue
+    if (e.origin === 'person') found = undefined
+    else found = { tracks: e.order, by: sessions.get(e.session)?.title ?? 'an agent', at: e.at }
+  }
+  if (!found) return undefined
+  const open = found.tracks.filter(n => {
+    const t = tracks.get(n)
+    return t && !t.archived
+  })
+  return open.length >= 2 ? { ...found, tracks: open } : undefined
 }
 
 /**
@@ -844,6 +880,12 @@ function applyTriage(
     if (e.done !== undefined && person && e.id === undefined) declared.set(e.track, e.done)
     // And where a track stands in the list.
     if (typeof e.rank === 'number' && Number.isFinite(e.rank) && person && e.id === undefined) ranked.set(e.track, e.rank)
+    // An order the person accepted: those tracks take, in that order, the places they hold among the rest.
+    if (Array.isArray(e.order) && person) {
+      const named = e.order.filter(n => tracks.has(n))
+      const slots = named.map(n => ranked.get(n) ?? tracks.get(n)!.createdAt).sort((a, b) => a - b)
+      named.forEach((n, i) => ranked.set(n, slots[i]!))
+    }
     // So is placing a track in a project.
     if (e.project !== undefined && person && e.id === undefined) placed.set(e.track, e.project)
   }
@@ -1401,7 +1443,11 @@ export function brief(board: RoadmapBoard, track: string, id: string, me?: strin
       : '',
     s.review?.required
       ? `Review: ${policyText(s.review)}${s.implementer ? ` · implemented by ${family(s.implementer.actor)}` : ''}${
-          s.review.independence === 'cross-model' && s.implementer ? ` → the reviewer must not be ${family(s.implementer.actor)}` : ''
+          s.review.independence === 'cross-model' && board.secondModel?.off
+            ? ' → no second model is at hand (the person\'s setting): a review by a fresh chat, not the one that did the work, counts'
+            : s.review.independence === 'cross-model' && s.implementer
+              ? ` → the reviewer must not be ${family(s.implementer.actor)}`
+              : ''
         }. ${
           s.reviewState === 'satisfied'
             ? 'A qualifying review passed.'
@@ -1429,7 +1475,7 @@ export function brief(board: RoadmapBoard, track: string, id: string, me?: strin
     ...(s.reviewRounds ?? s.reviews).map((r, i) => {
       const said = declaredText(r)
       const short = declaredShort(s.review, r)
-      return `  round ${i + 1}, review by ${r.actor}${r.via === 'declared' ? ' (declared, unverified)' : ''}: ${r.verdict}${
+      return `  round ${i + 1}, review by ${r.actor}${r.via === 'declared' ? ' (declared, unverified)' : ''}${r.noSecondModel ? ' (no second model: a fresh chat\'s review)' : ''}: ${r.verdict}${
         s.reportedAt === undefined ? ' (of work not reported done)' : r.at <= s.reportedAt ? ' (of earlier work)' : ''
       }${said ? ` [${said}]` : ''}${short ? ` ⚠ ${short}` : ''}${r.evidence ? ` — ${r.evidence}` : ''}${r.note ? ` (${r.note})` : ''}`
     }),
@@ -1506,7 +1552,7 @@ export function summary(whole: RoadmapBoard, opts: { open?: number; project?: st
               : ''
       const rv =
         s.review?.required && s.reviewState !== 'satisfied' && s.reviewState !== 'reviewed'
-          ? ` [${policyText(s.review)}${s.review.independence === 'cross-model' && s.implementer ? `: reviewer ≠ ${family(s.implementer.actor)}` : ''}${s.reviewState === 'failed' ? '; last review failed' : ''}]`
+          ? ` [${policyText(s.review)}${s.review.independence === 'cross-model' && board.secondModel?.off ? ': no second model here, a fresh chat reviews' : s.review.independence === 'cross-model' && s.implementer ? `: reviewer ≠ ${family(s.implementer.actor)}` : ''}${s.reviewState === 'failed' ? '; last review failed' : ''}]`
           : ''
       const carries = s.carries?.length ? ` [also answers for ${s.carries.join(', ')}]` : ''
       const opens = s.unblocks ? ` [unblocks ${s.unblocks}]` : ''
