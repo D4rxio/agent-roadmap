@@ -73,6 +73,22 @@ function unknownStep(ctx: ActionContext, step: unknown): ActionResult {
   return refused(`No step "${String(step)}". Known:\n${summary(fold(ctx.events, [], ctx.now), { open: 50 })}`)
 }
 
+/**
+ * A step meant to be worked on in a track the person set aside (or archived) shows only under Backlog:
+ * say so, so the agent tells the person instead of assuming it is in view. Only the person brings a track back.
+ */
+function hiddenNote(ctx: ActionContext, extra: RoadmapEvent[], track: string, id: string): string {
+  const board = fold([...ctx.events, ...extra], [], ctx.now)
+  const t = board.tracks.find(x => x.name === track)
+  const s = t?.steps.find(x => x.id === id)
+  if (!t || !s || s.backlog || !(t.backlog || t.archived)) return ''
+  return (
+    `\nNote: track ${track} is ${t.archived ? 'archived' : 'set aside in the backlog'}, so ${track}/${id} does not show in Tracks or ` +
+    `Chains — only under ${t.archived ? 'the archive' : 'Backlog'} — until the person brings the track back (in the Roadmap pane). ` +
+    `If it should be worked on now, tell them.`
+  )
+}
+
 /** The step as it stands once `extra` events are applied. */
 function after(ctx: ActionContext, extra: RoadmapEvent[], track: string, id: string) {
   return fold([...ctx.events, ...extra], [], ctx.now).tracks.find(t => t.name === track)?.steps.find(s => s.id === id)
@@ -286,7 +302,7 @@ export function addAction(ctx: ActionContext, input: Record<string, unknown>): A
   const isNew = !t.phases.some(p => p.name === phase)
   return {
     ok: true,
-    text: `Added ${name}/${id} "${title}" to ${isNew ? 'a new phase' : 'phase'} "${phase}"${backlog ? ', in the backlog' : ''}.${links.note}`,
+    text: `Added ${name}/${id} "${title}" to ${isNew ? 'a new phase' : 'phase'} "${phase}"${backlog ? ', in the backlog' : ''}.${links.note}${hiddenNote(ctx, emit, name, id)}`,
     emit,
     track: name,
   }
@@ -418,7 +434,7 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
     const triaged = priority !== undefined || backlog !== undefined ? `${ref2}: priority ${s?.priority ?? 'none'}, ${s?.backlog ? 'in backlog' : 'active'}${kept}.` : ''
     return {
       ok: true,
-      text: [added, triaged].filter(Boolean).join('\n'),
+      text: [added, triaged].filter(Boolean).join('\n') + (backlog === false || priority ? hiddenNote(ctx, emit, ref.track, ref.id) : ''),
       emit,
       track: ref.track,
     }

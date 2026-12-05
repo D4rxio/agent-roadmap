@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   it, as `**REVISE**`), numbered findings after it; with APPROVED, a numbered line starting with FIXED is no
   finding — and the round says it ran outside the loop. `--codex-home <dir>` names Codex's folder when it ran
   with its own. No log, or no single readable verdict: refused.
+- **A step meant to be worked on in a track set aside** — `add`, or `mark --backlog false` / a priority —
+  now says it shows only under Backlog (not in Tracks or Chains) until the person brings the track back.
 
 ## [0.7.0] — 2026-11-21
 

@@ -3546,3 +3546,23 @@ test('evidence or a note with no status joins the history and changes neither st
   expect(free.tracks.find(t => t.name === 'p2')!.steps[0]!.unblockedAt).toBe(1300)
   expect(attention(fold(events, [], 1300 + 90_000_000)).unblocked).toEqual([])
 })
+
+test('a step meant to be worked on in a set-aside track: add and mark say it shows only under Backlog', async () => {
+  const events = [
+    { kind: 'plan', at: 1, session: 's', track: 'api', review: { required: false }, phases: [{ name: 'P', steps: [{ id: '1', title: 'A' }] }] },
+    { kind: 'triage', at: 2, session: 'p', track: 'api', backlog: true, origin: 'person' },
+  ] as RoadmapEvent[]
+  const ctx = { events, lives: [], now: 10, session: 'c', actor: 'claude', via: 'process', channel: 'cli' as const }
+  const added = addAction(ctx, { track: 'api', title: 'Fix now' })
+  expect(added.ok).toBe(true)
+  expect(added.text).toContain('does not show in Tracks or Chains')
+  expect(added.text).toContain('tell them')
+  // Added straight into the backlog: nothing to warn about.
+  expect(addAction(ctx, { track: 'api', title: 'Later', backlog: true }).text).not.toContain('does not show')
+  expect(markAction(ctx, { step: 'api/1', backlog: false }).text).toContain('does not show in Tracks')
+  expect(markAction(ctx, { step: 'api/1', backlog: true }).text).not.toContain('does not show')
+  // A live track: no note.
+  const live = { ...ctx, events: events.slice(0, 1) }
+  expect(addAction(live, { track: 'api', title: 'Fix now' }).text).not.toContain('does not show')
+  expect(markAction(live, { step: 'api/1', backlog: false }).text).not.toContain('does not show')
+})
