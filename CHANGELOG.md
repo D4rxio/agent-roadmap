@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Your own order of projects.** In Full, ← → beside the project shown move it in the project row; the
+  order is stored in the journal (a `setting` with `projectOrder`, yours only) and is the same in every chat.
+
+### Changed
+- **Projects no longer sort by name.** Until you set an order, this chat's project comes first, then the
+  most recently active; All stays last.
+- **The notice after an update is short:** `Updated — /reload-plugins` with Copy, so it no longer gets cut off.
+
 ## [0.8.0] — 2026-12-05
 
 ### Added

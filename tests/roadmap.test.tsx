@@ -4,7 +4,7 @@ import { addAction, checkMove, codexReviewAction, doneAction, editAction, markAc
 import { inTime, versionAtLeast } from '../hooks/register'
 import { chainSvg, matches, whoseReview } from '../hooks/view'
 
-import { FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
+import { orderProjects, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
 import type { RoadmapEvent } from '../types'
 
 const PANE = {
@@ -1981,19 +1981,19 @@ test('a chat whose plugin code changed on disk says to restart; a file merely to
 
   await tick()
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ text: /Roadmap updated/ })).toBe(undefined)
+  expect(await ui.find({ text: /Updated — \/reload/ })).toBe(undefined)
   await ui.unmount()
   // Touched, not changed: same text, a new time.
   hooks[0]!.mtimeMs = 2
   await tick()
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ text: /Roadmap updated/ })).toBe(undefined)
+  expect(await ui.find({ text: /Updated — \/reload/ })).toBe(undefined)
   await ui.unmount()
   // A file that is not code changes: still nothing.
   hooks[2]!.text = 'still not code, but longer'
   await tick()
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ text: /Roadmap updated/ })).toBe(undefined)
+  expect(await ui.find({ text: /Updated — \/reload/ })).toBe(undefined)
   await ui.unmount()
   // The code changes: the pane and the band say so.
   hooks[1]!.text = 'export const b = 3'
@@ -2001,7 +2001,7 @@ test('a chat whose plugin code changed on disk says to restart; a file merely to
   await tick()
   for (const surface of ['terminal', 'desktop'] as const) {
     const each = await $.ui.mount({ ...PANE, surface })
-    expect(await each.find({ text: /Roadmap updated — run \/reload-plugins/ })).toBeDefined()
+    expect(await each.find({ text: /Updated — \/reload-plugins/ })).toBeDefined()
     await each.press({ key: 'copy-reload' })
     expect(copied.pop()).toBe('/reload-plugins')
     await each.unmount()
@@ -2014,7 +2014,7 @@ test('a chat whose plugin code changed on disk says to restart; a file merely to
   hooks[1]!.mtimeMs = 4
   await tick()
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ text: /Roadmap updated/ })).toBe(undefined)
+  expect(await ui.find({ text: /Updated — \/reload/ })).toBe(undefined)
   await ui.unmount()
 })
 
@@ -2154,7 +2154,7 @@ test('the pane shows this chat\'s project, switches to another or All, and place
   expect(await ui.find({ text: /^No project$/ })).toBeDefined()
   expect(await ui.find({ text: /^web$/ })).toBeDefined()
   // Another project, then All.
-  await ui.press({ key: 'proj-0' })
+  await ui.press({ key: 'proj-1' })
   expect(await ui.find({ text: /API/ })).toBeDefined()
   expect(await ui.find({ text: /WEB/ })).toBe(undefined)
   await ui.press({ key: 'proj-all' })
@@ -2168,7 +2168,7 @@ test('the pane shows this chat\'s project, switches to another or All, and place
   expect([...files.values()].some(t => t.includes('"kind":"triage"') && t.includes('"project":"/repos/api"') && t.includes('"origin":"person"'))).toBe(true)
   // Removing a project asks once, then each of its tracks goes to no project and the pane comes home.
   expect(await ui.find({ key: 'proj-remove' })).toBe(undefined)
-  await ui.press({ key: 'proj-0' })
+  await ui.press({ key: 'proj-1' })
   expect(await ui.find({ key: 'proj-remove' })).toBeDefined()
   await ui.press({ key: 'proj-remove' })
   expect(await ui.find({ key: 'proj-remove-yes' })).toBeDefined()
@@ -3719,4 +3719,18 @@ test('the pane: Focus by default, Full on demand; tracks by state; Working now f
   await ui.press({ key: 'fold-ops' })
   expect(await ui.find({ text: /Rotate keys/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('projects: the person\'s order first, else this chat\'s project; then the most recently active', async () => {
+  const p = (key: string, lastAt: number) => ({ key, name: key.slice(1), lastAt })
+  const list = [p('/gamma', 30), p('/alpha', 10), p('/beta', 20)]
+  // No order set: this chat's project, then the most recently active.
+  expect(orderProjects(list, undefined, '/alpha').map(x => x.name)).toEqual(['alpha', 'gamma', 'beta'])
+  expect(orderProjects(list, undefined, undefined).map(x => x.name)).toEqual(['gamma', 'beta', 'alpha'])
+  // The person's order wins in every chat; a project it leaves out follows.
+  expect(orderProjects(list, ['/alpha', '/beta'], '/gamma').map(x => x.name)).toEqual(['alpha', 'beta', 'gamma'])
+  // The person's word only, and the latest stands.
+  const set = (at: number, order: string[], origin = 'person') => ({ kind: 'setting', at, session: 'p', projectOrder: order, origin }) as RoadmapEvent
+  expect(fold([set(1, ['/a', '/b']), set(2, ['/b', '/a'])], [], 10).projectOrder).toEqual(['/b', '/a'])
+  expect(fold([set(1, ['/a', '/b'], 'agent')], [], 10).projectOrder).toBe(undefined)
 })

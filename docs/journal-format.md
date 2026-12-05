@@ -113,6 +113,8 @@ Any tool may read it, and append to it under the same rules, so other agents and
 - `setting` (the person's only) holds settings for the whole roadmap: `secondModel: false` says no second
   model family is at hand, so a review by another session counts for a cross-model policy while it stands
   (at the time of the review); such a pass is marked as one. `secondModel: true` takes it back.
+  `projectOrder: [<project key>, …]` is the person's order of projects in the pane; the latest stands, and
+  projects it leaves out follow it. An agent's `setting` is ignored.
 - `done` (track-level `triage`, the person's only, sent with `archived: true`) closes a track as done whatever
   its steps say; `done: false` takes that back (sent when the person abandons or reopens a track).
 - **Projects.** `session`, `plan` and live files may carry `project`: the folder of the main repository the

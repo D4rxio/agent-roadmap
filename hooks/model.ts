@@ -608,6 +608,7 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
     agents: [...agents.values()].sort((a, b) => b.startedAt - a.startedAt),
     projects: projectsOf([...tracks.values()], [...sessions.values()]),
     secondModel: lastSecond ? { off: lastSecond.secondModel === false, at: lastSecond.at } : undefined,
+    projectOrder: [...sorted].reverse().find((e): e is Extract<RoadmapEvent, { kind: 'setting' }> => e.kind === 'setting' && e.origin === 'person' && Array.isArray(e.projectOrder))?.projectOrder,
     proposedOrder: proposedOrder(sorted, tracks, sessions),
     at: now,
   }
@@ -659,6 +660,18 @@ function inferProjects(tracks: Map<string, RoadmapTrack>, sorted: RoadmapEvent[]
 }
 
 /** The last part of a project's key: `/x/repos/api` → `api`. */
+/**
+ * Projects in the order the pane shows them: the person's own order first, where they set one, and the
+ * projects it leaves out after it; without one, this chat's project first. Then the most recently active.
+ */
+export function orderProjects<T extends { key: string; name: string; lastAt?: number }>(list: T[], order: string[] | undefined, here?: string): T[] {
+  const at = (k: string) => {
+    const i = order ? order.indexOf(k) : k === here ? 0 : -1
+    return i < 0 ? Number.POSITIVE_INFINITY : i
+  }
+  return [...list].sort((a, b) => at(a.key) - at(b.key) || (b.lastAt ?? 0) - (a.lastAt ?? 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
 export function projectLabel(key: string): string {
   return key.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || key
 }
@@ -689,6 +702,11 @@ function projectsOf(tracks: RoadmapTrack[], sessions: RoadmapSession[]): Roadmap
       name: named.get(key) ?? key,
       tracks: tracks.filter(t => t.project === key && !t.archived).length,
       archived: tracks.filter(t => t.project === key && t.archived).length,
+      lastAt: Math.max(
+        0,
+        ...sessions.filter(s => s.project === key).map(s => s.lastAt),
+        ...tracks.filter(t => t.project === key).flatMap(t => [t.createdAt, ...t.steps.map(s => s.lastAt ?? 0)]),
+      ),
     }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }

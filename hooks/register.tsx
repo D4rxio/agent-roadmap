@@ -624,6 +624,7 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
     onDismissHint: () => void update($, hintDismissed, () => true).catch(() => undefined),
     onSecondModel: (on: boolean) => void personSecondModel($, on),
     onOrder: (order: string[]) => void personOrder($, order),
+    onProjectOrder: (order: string[]) => void personProjectOrder($, order),
   }
 }
 
@@ -727,6 +728,11 @@ async function personTriage($: EngineInterface, track: string, id: string, chang
 async function personOrder($: EngineInterface, order: string[]) {
   await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track: '*', order, origin: 'person' })
   $.ui.toast(order.length ? `↕ ${order.length} tracks reordered` : 'Proposed order rejected')
+}
+
+/** The person sets the order of projects in the pane. */
+async function personProjectOrder($: EngineInterface, order: string[]) {
+  await emit($, { kind: 'setting', at: Date.now(), session: journal.me, projectOrder: order, origin: 'person' })
 }
 
 /** The person says whether a second model family is at hand for cross-model reviews. */

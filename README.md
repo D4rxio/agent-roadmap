@@ -170,7 +170,9 @@ started yet, In progress shows the tracks to do. In Full, **View** shows the ope
   one moved to its own folder says so. The pane shows this chat's project — plus tracks in no project —
   with a row to switch to another or **All**; under a track's **⋯**, **⌂ <project>** moves it in one press
   (projects that hold tracks, this chat's own, and no project). **✕ Remove** beside the project shown puts
-  each of its tracks in no project. Chats working in other projects stay out
+  each of its tracks in no project. Projects come in the order you set: in Full, **← →** beside the
+  project shown move it, the same in every chat (only you set it, never an agent); until you do, this
+  chat's project comes first, then the most recently active, with **All** last. Chats working in other projects stay out
   too. The band and the agents' summary stay on the chat's own project and name the others in one line; a
   dependency on another project's step says which project it is in.
 - **This chat.** The step this chat holds, first thing in its pane; every pane marks which chat holds which step.

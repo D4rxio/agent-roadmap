@@ -1,5 +1,5 @@
 import type { RoadmapBoard, RoadmapPriority, RoadmapReview, RoadmapReviewPolicy, RoadmapStatus, RoadmapStep, RoadmapTrack } from '../types'
-import { declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
+import { orderProjects, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
 import type { ChainGraph, ChainNode } from './model'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -115,6 +115,8 @@ export type PaneData = {
   onDismissHint?: () => void
   /** The person says whether a second model is at hand. */
   onSecondModel?: (on: boolean) => void
+  /** The person sets the order of projects, by key. */
+  onProjectOrder?: (order: string[]) => void
   /** The person accepts an agent's order of tracks (the list) or rejects it (empty). */
   onOrder?: (order: string[]) => void
 }
@@ -632,7 +634,26 @@ function header(els: Els, d: PaneData) {
   // With more than one project, a row to pick which one the pane shows; this chat's own is the default.
   // Every project with tracks (archived ones count: Backlog shows them), and this chat's own. Shown when
   // there is a choice, or when the pane is away from this chat's project, so there is always a way back.
-  const projects = (d.board.projects ?? []).filter(p => p.tracks > 0 || p.archived > 0 || p.key === d.here)
+  const projects = orderProjects(
+    (d.board.projects ?? []).filter(p => p.tracks > 0 || p.archived > 0 || p.key === d.here),
+    d.board.projectOrder,
+    d.here,
+  )
+  // In Full, the project shown moves one place left or right: the person's order, the same in every chat.
+  const at = projects.findIndex(p => p.key === d.project)
+  const move = (by: number) => {
+    const keys = projects.map(p => p.key)
+    const [k] = keys.splice(at, 1)
+    keys.splice(at + by, 0, k!)
+    d.onProjectOrder?.(keys)
+  }
+  const arrows =
+    d.mode === 'full' && d.onProjectOrder && at >= 0 && projects.length > 1
+      ? [
+          at > 0 ? Btn(els, d, { key: 'proj-left', plain: true, onPress: () => move(-1) }, '←', <Text><Text dimColor>←</Text></Text>) : null,
+          at < projects.length - 1 ? Btn(els, d, { key: 'proj-right', plain: true, onPress: () => move(1) }, '→', <Text><Text dimColor>→</Text></Text>) : null,
+        ]
+      : []
   const removable = d.onRemoveProject ? projects.find(p => p.key === d.project && p.key !== d.here) : undefined
   const picker =
     d.onProjectView && (projects.length > 1 || (d.project !== undefined && d.project !== (d.here ?? '*'))) ? (
@@ -647,6 +668,7 @@ function header(els: Els, d: PaneData) {
             d.project === p.key ? <Text><Text bold>{`[${p.name}]`}</Text></Text> : <Text><Text dimColor>{` ${p.name} `}</Text></Text>,
           ),
         )}
+        {arrows}
         {removable ? Btn(els, d, { key: 'proj-remove', plain: true, onPress: () => d.onStartEdit(`rmproj:${removable.key}`) }, '✕ Remove', <Text dimColor>✕ Remove</Text>) : null}
       </Box>
     ) : null
@@ -969,12 +991,9 @@ function searchBox(els: Els, d: PaneData) {
  * comes first; tracks in no project last. With no project at all there is nothing to group by.
  */
 function byProject(d: PaneData, tracks: RoadmapTrack[]): { key: string | undefined; name: string; tracks: RoadmapTrack[] }[] {
-  const projects = d.board.projects ?? []
+  const projects = orderProjects(d.board.projects ?? [], d.board.projectOrder, d.here)
   const keys = [...new Set(tracks.map(t => t.project))].sort(
-    (a, b) =>
-      Number(a === undefined) - Number(b === undefined) ||
-      Number(b === d.here) - Number(a === d.here) ||
-      projects.findIndex(p => p.key === a) - projects.findIndex(p => p.key === b),
+    (a, b) => Number(a === undefined) - Number(b === undefined) || projects.findIndex(p => p.key === a) - projects.findIndex(p => p.key === b),
   )
   return keys.map(key => ({
     key,
@@ -1772,14 +1791,14 @@ export function drawPane(els: Els, d: PaneData) {
     <Box key="outdated" flexDirection="row" gap={1} marginBottom={1}>
       {Line(els, 'outdated-line', [
         { text: '↻ ', color: 'warning' },
-        { text: `Roadmap updated — run ${RELOAD} (or restart this chat)`, color: 'warning', main: true },
+        { text: `Updated — ${RELOAD}`, color: 'warning', main: true },
       ])}
       {Btn(
         els,
         d,
         { key: 'copy-reload', plain: true, onPress: (press: any) => d.onCopyText(RELOAD, press?.surface ?? 'desktop') },
-        'Copy command',
-        <Text><Text dimColor>Copy command</Text></Text>,
+        'Copy',
+        <Text><Text dimColor>Copy</Text></Text>,
       )}
     </Box>
   ) : null

@@ -46,6 +46,8 @@ export type RoadmapEvent =
       at: number
       session: string
       secondModel?: boolean
+      /** The order of projects in the pane, by key, first first; the projects it leaves out follow. */
+      projectOrder?: string[]
       origin?: RoadmapOrigin
     }
   | {
@@ -403,6 +405,8 @@ export type RoadmapProject = {
   tracks: number
   /** Its archived tracks. */
   archived: number
+  /** When anything last happened in it: a chat working there, a step moving, a track laid out. */
+  lastAt: number
 }
 
 export type RoadmapBoard = {
@@ -417,6 +421,8 @@ export type RoadmapBoard = {
   scope?: string
   /** The person's word that no second model is at hand (absent: one is). */
   secondModel?: { off: boolean; at: number }
+  /** The person's order of projects, by key (absent: none set). */
+  projectOrder?: string[]
   /** An agent's proposed order of tracks, waiting for the person. */
   proposedOrder?: { tracks: string[]; by: string; at: number }
   at: number
