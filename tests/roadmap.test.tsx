@@ -3734,3 +3734,99 @@ test('projects: the person\'s order first, else this chat\'s project; then the m
   expect(fold([set(1, ['/a', '/b']), set(2, ['/b', '/a'])], [], 10).projectOrder).toEqual(['/b', '/a'])
   expect(fold([set(1, ['/a', '/b'], 'agent')], [], 10).projectOrder).toBe(undefined)
 })
+
+test('on hold: a whole track waits on purpose until a condition; out of next work; the person wins; agents propose', async () => {
+  const other = { ...PLAN, track: 'docs', title: 'Docs', at: 1100 } as RoadmapEvent
+  const tri = (at: number, track: string, change: object, origin: 'person' | 'agent') =>
+    ({ kind: 'triage', at, session: origin, track, ...change, origin }) as RoadmapEvent
+  const held = fold([PLAN, other, tri(2000, 'api', { hold: 'after the upload ships' }, 'person')], [], 9000)
+  const api = held.tracks.find(t => t.name === 'api')!
+  expect(api.hold).toBe('after the upload ships')
+  expect(api.backlog).toBe(false)
+  // Out of next work and the open list; named apart with its condition; a brief warns.
+  expect(summary(held)).not.toContain('api/1.1')
+  expect(summary(held)).toContain('tracks on hold (waiting on purpose, not to work on unless asked): api (resume when: after the upload ships)')
+  expect(summary(held)).not.toContain('tracks in backlog')
+  expect(brief(held, 'api', '1.1')).toContain('TRACK ON HOLD until: after the upload ships')
+  expect(viewMarkdown(held, 'tracks', 9000, 0)).not.toContain('API v2')
+  expect(viewMarkdown(held, 'hold', 9000, 0)).toContain('On hold — resume when: after the upload ships')
+  expect(viewMarkdown(held, 'backlog', 9000, 0)).not.toContain('API v2')
+  // Its steps keep their states.
+  const worked = { kind: 'step', at: 1500, session: 's', track: 'api', id: '1.1', status: 'done', origin: 'agent' } as RoadmapEvent
+  expect(fold([PLAN, worked, tri(2000, 'api', { hold: 'later' }, 'person')], [], 9000).tracks[0]?.steps[0]?.status).toBe('done')
+  // Resumed with null (or an empty sentence).
+  expect(fold([PLAN, tri(2000, 'api', { hold: 'x' }, 'person'), tri(3000, 'api', { hold: null }, 'person')], [], 9000).tracks[0]?.hold).toBe(undefined)
+  expect(fold([PLAN, tri(2000, 'api', { hold: '  ' }, 'person')], [], 9000).tracks[0]?.hold).toBe(undefined)
+  // An agent's word applies where the person said nothing; the person's always stands.
+  expect(fold([PLAN, tri(2000, 'api', { hold: 'x' }, 'agent')], [], 9000).tracks[0]?.hold).toBe('x')
+  expect(fold([PLAN, tri(2000, 'api', { hold: null }, 'person'), tri(3000, 'api', { hold: 'x' }, 'agent')], [], 9000).tracks[0]?.hold).toBe(undefined)
+  expect(fold([PLAN, tri(2000, 'api', { hold: 'x' }, 'person'), tri(3000, 'api', { hold: null }, 'agent')], [], 9000).tracks[0]?.hold).toBe('x')
+  // A hold on one step is no hold.
+  expect(fold([PLAN, { ...tri(2000, 'api', { hold: 'x' }, 'person'), id: '1.1' } as RoadmapEvent], [], 9000).tracks[0]?.hold).toBe(undefined)
+
+  // The agent proposes it for a whole track only, with its condition; "none" proposes resuming it.
+  const ctx = (events: RoadmapEvent[]) => ({ events, lives: [], now: 5000, session: 's1', actor: 'claude' })
+  const put = markAction(ctx([PLAN]), { step: 'api/*', hold: 'before a second API instance' })
+  expect(put.ok).toBe(true)
+  expect(put.text).toContain('on hold until: before a second API instance')
+  expect((put.emit[0] as { hold?: string }).hold).toBe('before a second API instance')
+  expect((markAction(ctx([PLAN, ...put.emit]), { step: 'api/*', hold: 'none' }).emit[0] as { hold?: unknown }).hold).toBe(null)
+  expect(markAction(ctx([PLAN]), { step: 'api/1.1', hold: 'x' }).ok).toBe(false)
+  const kept = markAction(ctx([PLAN, tri(2000, 'api', { hold: 'x' }, 'person')]), { step: 'api/*', hold: 'none' })
+  expect(kept.text).toContain("the person's own choice stands")
+  // Starting a step in a track on hold says so.
+  expect(markAction(ctx([PLAN, ...put.emit]), { step: 'api/1.1', status: 'running' }).text).toContain('is on hold until: before a second API instance')
+})
+
+test('from the pane: On hold asks when to resume, shows under its tab with the condition, and resumes', async ($, on) => {
+  const files = new Map<string, string>([['/home/t/.claude/roadmap/events/1000-o-x.json', JSON.stringify(PLAN)]])
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-seven' }))
+  on('store.get', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ text: /On hold 0/ })).toBeDefined()
+  // A track first set aside, then put on hold: it leaves the backlog.
+  await ui.press({ key: 'tmenu-api' })
+  await ui.press({ key: 'tshelve-api' })
+  await ui.press({ key: 'view-backlog' })
+  await ui.press({ key: 'bl-open-all' })
+  await ui.press({ key: 'tmenu-api' })
+  await ui.press({ key: 'thold-api' })
+  await ui.input({ key: 'hold-input-api', text: 'after the upload ships' })
+  expect(await ui.find({ text: /backlog is empty/ })).toBeDefined()
+  await ui.press({ key: 'view-tracks' })
+  expect(await ui.find({ text: /API v2/ })).toBe(undefined)
+  await ui.press({ key: 'view-hold' })
+  // Focus: one line with its condition.
+  expect(await ui.find({ text: /On hold 1/ })).toBeDefined()
+  expect(await ui.find({ text: /resume when: after the upload ships/ })).toBeDefined()
+  // Full: the track itself, its condition under the title.
+  await ui.press({ key: 'mode-full' })
+  expect(await ui.find({ text: /Resume when: / })).toBeDefined()
+  expect(await ui.find({ key: 'thold-api' })).toBe(undefined)
+  await ui.press({ key: 'tresume-api' })
+  expect(await ui.find({ text: /No track is on hold/ })).toBeDefined()
+  await ui.press({ key: 'view-tracks' })
+  expect(await ui.find({ text: /API v2/ })).toBeDefined()
+  await ui.unmount()
+})

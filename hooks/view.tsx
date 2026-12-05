@@ -1,12 +1,12 @@
 import type { RoadmapBoard, RoadmapPriority, RoadmapReview, RoadmapReviewPolicy, RoadmapStatus, RoadmapStep, RoadmapTrack } from '../types'
-import { orderProjects, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
+import { orderProjects, setAside, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
 import type { ChainGraph, ChainNode } from './model'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Els = Record<string, any>
 
 /** Which tracks the list shows: in progress ('tracks'), to do, backlog or done ('days' and 'chains' are older names kept for a stored choice). */
-export type RoadmapView = 'tracks' | 'todo' | 'days' | 'backlog' | 'chains' | 'done'
+export type RoadmapView = 'tracks' | 'todo' | 'days' | 'hold' | 'backlog' | 'chains' | 'done'
 
 export type PaneData = {
   /** The board for the project shown (its tracks and those not placed in any); `projects` lists them all. */
@@ -74,6 +74,8 @@ export type PaneData = {
   onBacklog: (track: string, id: string, backlog: boolean) => void
   onTrackPriority: (track: string, priority: RoadmapPriority | null) => void
   onTrackBacklog: (track: string, backlog: boolean) => void
+  /** The person puts a whole track on hold until a condition (one sentence), or resumes it (null). */
+  onTrackHold?: (track: string, hold: string | null) => void
   /** The person archives a track (hidden, restorable from the Backlog tab) or brings it back. */
   /** Puts a track away (true) or brings it back; `done` says whether it is closed as done. */
   onArchive: (track: string, archived: boolean, done?: boolean) => void
@@ -122,8 +124,8 @@ export type PaneData = {
 }
 
 /** The tab the list shows: Days and Chains, once tabs, are now a shape of Full. */
-export function stateOf(d: Pick<PaneData, 'view'>): 'tracks' | 'todo' | 'backlog' | 'done' {
-  return d.view === 'todo' || d.view === 'backlog' || d.view === 'done' ? d.view : 'tracks'
+export function stateOf(d: Pick<PaneData, 'view'>): 'tracks' | 'todo' | 'hold' | 'backlog' | 'done' {
+  return d.view === 'todo' || d.view === 'hold' || d.view === 'backlog' || d.view === 'done' ? d.view : 'tracks'
 }
 
 /** What the pane draws below the header: Focus always the list. */
@@ -143,7 +145,7 @@ export function started(t: RoadmapTrack): boolean {
  * most urgent open step, then by how many steps are open.
  */
 export function openTracks(d: Pick<PaneData, 'board' | 'mode' | 'sort'>, state: 'tracks' | 'todo'): RoadmapTrack[] {
-  const list = d.board.tracks.filter(t => !t.backlog && !t.archived && (state === 'tracks' ? started(t) : !started(t)))
+  const list = d.board.tracks.filter(t => !setAside(t) && (state === 'tracks' ? started(t) : !started(t)))
   if (d.mode === 'full' && d.sort !== 'priority') return list
   const OPENS: RoadmapStatus[] = ['todo', 'running', 'blocked', 'awaiting', 'failed']
   const open = (t: RoadmapTrack) => t.steps.filter(s => !s.backlog && OPENS.includes(s.status))
@@ -684,10 +686,11 @@ function header(els: Els, d: PaneData) {
   const full = d.mode === 'full'
   const state = stateOf(d)
   const shape = shapeOf(d)
-  const active = d.board.tracks.filter(t => !t.backlog && !t.archived)
+  const active = d.board.tracks.filter(t => !setAside(t))
   const going = active.filter(started).length
+  const heldN = d.board.tracks.filter(t => t.hold && !t.archived).length
   const backlogN =
-    d.board.tracks.filter(t => t.backlog && !t.archived).length +
+    d.board.tracks.filter(t => t.backlog && !t.hold && !t.archived).length +
     d.board.tracks.filter(t => !t.archived).flatMap(t => t.steps).filter(x => x.backlog).length
   const off = d.board.secondModel?.off === true
   // Two words side by side, the one in force in brackets: Focus | Full, Manual | Priority, List | Days | Chains.
@@ -718,7 +721,7 @@ function header(els: Els, d: PaneData) {
           : null}
         {full && shape !== 'chains'
           ? (() => {
-              const label = `⧉ Copy ${shape === 'days' ? 'days' : state === 'tracks' || state === 'todo' ? 'tracks' : state}`
+              const label = `⧉ Copy ${shape === 'days' ? 'days' : state === 'tracks' || state === 'todo' ? 'tracks' : state === 'hold' ? 'on hold' : state}`
               return Btn(els, d, { key: 'copy-all', plain: true, onPress: (press: any) => d.onCopyAll(press?.surface ?? 'desktop') }, label, <Text><Text dimColor>{label}</Text></Text>)
             })()
           : null}
@@ -735,6 +738,7 @@ function header(els: Els, d: PaneData) {
         {label('Tracks')}
         {tab('tracks', `In progress ${going}`)}
         {tab('todo', `To do ${active.length - going}`)}
+        {tab('hold', `On hold ${heldN}`)}
         {tab('backlog', `Backlog ${backlogN}`)}
         {tab('done', `Done ${d.board.tracks.filter(t => t.archived && trackDone(t)).length}`)}
       </Box>
@@ -777,7 +781,7 @@ function copyStep(els: Els, d: PaneData, st: { track: string; id: string; title:
 /** "(in backlog)" after a step that waits for the person although it, or its track, is set aside. */
 function shelvedNote(d: PaneData, st: RoadmapStep): { text: string; dim: true }[] {
   const t = d.board.tracks.find(x => x.name === st.track)
-  return t?.backlog ? [{ text: ' · track in backlog', dim: true }] : st.backlog ? [{ text: ' · in backlog', dim: true }] : []
+  return t?.hold ? [{ text: ' · track on hold', dim: true }] : t?.backlog ? [{ text: ' · track in backlog', dim: true }] : st.backlog ? [{ text: ' · in backlog', dim: true }] : []
 }
 
 function needsYou(els: Els, d: PaneData) {
@@ -787,7 +791,7 @@ function needsYou(els: Els, d: PaneData) {
   // No Codex found and steps that wait for another model: say once that the person can turn it off.
   const crossWaiting =
     d.codexInstalled === false && !d.board.secondModel && !d.hintDismissed
-      ? d.board.tracks.filter(t => !t.archived && !t.backlog).flatMap(t => t.steps).filter(s => s.review?.required && s.review.independence === 'cross-model' && s.reviewState !== 'satisfied' && s.reviewState !== 'reviewed' && !s.backlog && s.status !== 'done' && s.status !== 'skipped' && s.status !== 'moved').length
+      ? d.board.tracks.filter(t => !setAside(t)).flatMap(t => t.steps).filter(s => s.review?.required && s.review.independence === 'cross-model' && s.reviewState !== 'satisfied' && s.reviewState !== 'reviewed' && !s.backlog && s.status !== 'done' && s.status !== 'skipped' && s.status !== 'moved').length
       : 0
   if (needs.awaiting.length + needs.failed.length + needs.stale.length + needs.brokenMoves.length + needs.unblocked.length === 0 && !order && !crossWaiting) return null
   const extra = (
@@ -1113,7 +1117,10 @@ function trackCard(els: Els, d: PaneData, t: RoadmapTrack, only?: Set<string>, s
         {t.archived
           ? Btn(els, d, { key: `tunarchive-${t.name}`, plain: true, onPress: () => d.onArchive(t.name, false, false) }, finished ? 'Reopen' : 'Resume', <Text><Text color="suggestion">{finished ? '↺ Reopen' : '↺ Resume'}</Text></Text>)
           : null}
-        {t.backlog ? (
+        {t.hold && !t.archived && d.onTrackHold
+          ? Btn(els, d, { key: `tresume-${t.name}`, plain: true, onPress: () => d.onTrackHold?.(t.name, null) }, '▶ Resume', <Text><Text color="suggestion">▶ Resume</Text></Text>)
+          : null}
+        {t.backlog && !t.hold ? (
           Btn(els, d, { key: `trestore-${t.name}`, plain: true, onPress: () => d.onTrackBacklog(t.name, false) }, "Restore", <Text><Text color="suggestion">↺ Restore</Text></Text>)
         ) : null}
         {/* A priority shows only once set, in its colour; it is set under "⋯". */}
@@ -1130,6 +1137,8 @@ function trackCard(els: Els, d: PaneData, t: RoadmapTrack, only?: Set<string>, s
         <Text dimColor>{`${done}/${total}`}</Text>
       </Box>
       {menuOpen ? trackMenu(els, d, t, finished, siblings) : null}
+      {d.editing === `hold:${t.name}` && els.Input ? holdInput(els, d, t) : null}
+      {t.hold && !t.archived ? Line(els, `hold-${t.name}`, [{ text: '⏸ ', color: 'warning' }, { text: 'Resume when: ', dim: true }, { text: t.hold, main: true }]) : null}
       {Bar(els, d, `bar-${t.name}`, active)}
       {Row(els, `meta-${t.name}`, <Text dimColor wrap="truncate-end">{momentum(t, d) || t.name}</Text>, chips.join('  '))}
       {isOpen &&
@@ -1640,6 +1649,9 @@ function trackMenu(els: Els, d: PaneData, t: RoadmapTrack, finished: boolean, si
       {!t.archived && !finished
         ? Btn(els, d, { key: `tdone-${t.name}`, plain: true, onPress: then(() => d.onTrackDone?.(t.name)) }, 'Done ✓', <Text><Text color="success">Done ✓</Text></Text>)
         : null}
+      {!t.archived && !finished && !t.hold && d.onTrackHold && els.Input
+        ? Btn(els, d, { key: `thold-${t.name}`, plain: true, onPress: () => d.onStartEdit(`hold:${t.name}`) }, 'On hold', <Text>On hold</Text>)
+        : null}
       {!t.archived && !t.backlog
         ? Btn(els, d, { key: `tshelve-${t.name}`, plain: true, onPress: then(() => d.onTrackBacklog(t.name, true)) }, 'Backlog', <Text>Backlog</Text>)
         : null}
@@ -1671,6 +1683,65 @@ function trackMenu(els: Els, d: PaneData, t: RoadmapTrack, finished: boolean, si
           )
         : null}
       {Btn(els, d, { key: `tcopy-${t.name}`, plain: true, onPress: (press: any) => { d.onCopyText(t.title, press?.surface ?? 'desktop'); d.onStartEdit('') } }, 'Copy title', <Text>Copy title</Text>)}
+    </Box>
+  )
+}
+
+/** Putting a track on hold asks for one sentence: when to resume it. Without one it would be a second backlog. */
+function holdInput(els: Els, d: PaneData, t: RoadmapTrack) {
+  const { Box, Button, Input } = els
+  return (
+    <Box key={`hold-in-${t.name}`} flexDirection="row" gap={1} marginLeft={2}>
+      <Box flexGrow={1} flexShrink={1} minWidth={0}>
+        <Input
+          key={`hold-input-${t.name}`}
+          placeholder="Resume when…? One sentence, Enter to put it on hold"
+          value=""
+          autoFocus
+          onSubmit={(value: string) => {
+            if (value.trim()) d.onTrackHold?.(t.name, value.trim())
+            d.onStartEdit('')
+          }}
+        />
+      </Box>
+      <Button key={`cancel-hold-${t.name}`} plain onPress={() => d.onStartEdit('')}>
+        Cancel
+      </Button>
+    </Box>
+  )
+}
+
+/**
+ * Tracks on hold: planned and wanted, waiting on purpose until a condition. Focus shows each on one line
+ * with its condition; Full shows the track itself.
+ */
+function holdView(els: Els, d: PaneData) {
+  const { Box, Text } = els
+  const held = d.board.tracks.filter(t => t.hold && !t.archived)
+  if (held.length === 0) {
+    return (
+      <Box key="hold" flexDirection="column">
+        <Text dimColor>No track is on hold. "⋯ → On hold" on a track waits for a condition you name; "▶ Resume" brings it back.</Text>
+      </Box>
+    )
+  }
+  return (
+    <Box key="hold" flexDirection="column">
+      <Text dimColor>Waiting on purpose until their condition: not offered to agents as next work until resumed.</Text>
+      <Box flexDirection="column" marginTop={1}>
+        {d.mode === 'full'
+          ? held.map(t => trackCard(els, d, t))
+          : held.map(t => (
+              <Box key={`held-${t.name}`} flexDirection="row" gap={1}>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                  {Line(els, `held-line-${t.name}`, [{ text: '⏸ ', color: 'warning' }, { text: t.title, bold: true }, { text: ` — resume when: ${t.hold}`, dim: true, main: true }])}
+                </Box>
+                {d.onTrackHold
+                  ? Btn(els, d, { key: `tresume-${t.name}`, plain: true, onPress: () => d.onTrackHold?.(t.name, null) }, '▶ Resume', <Text><Text color="suggestion">▶ Resume</Text></Text>)
+                  : null}
+              </Box>
+            ))}
+      </Box>
     </Box>
   )
 }
@@ -1715,6 +1786,7 @@ function backlogView(els: Els, d: PaneData) {
   const { Box, Text } = els
   const groups = d.board.tracks
     .filter(t => !t.archived)
+    .filter(t => !t.hold)
     .map(t => ({ t, whole: t.backlog, steps: t.steps.filter(s => s.backlog).sort(byPriority), active: t.backlog ? t.steps.filter(s => !s.backlog && (s.status === 'running' || s.status === 'awaiting' || s.status === 'failed' || (s.priority && (s.status === 'todo' || s.status === 'blocked')))).length : 0 }))
     .filter(g => g.whole || g.steps.length)
   if (groups.length === 0) {
@@ -1826,7 +1898,9 @@ export function drawPane(els: Els, d: PaneData) {
       ) : null}
       {thisChat(els, d)}
       {needsYou(els, d)}
-      {stateOf(d) === 'backlog'
+      {stateOf(d) === 'hold'
+        ? holdView(els, d)
+        : stateOf(d) === 'backlog'
         ? backlogView(els, d)
         : stateOf(d) === 'done'
           ? doneView(els, d)
@@ -1850,7 +1924,7 @@ export function drawBand(
   const [ft, ...fid] = (d.focus ?? '').split('/')
   const held = d.focus ? d.board.tracks.find(t => t.name === ft)?.steps.find(s => s.id === fid.join('/')) : undefined
   const tracks = d.board.tracks
-    .filter(t => !t.backlog && !t.archived)
+    .filter(t => !setAside(t))
     .map(t => {
       const { done, total } = progress(t)
       return `${t.name} ${total ? Math.round((done / total) * 100) : 0}%`

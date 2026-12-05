@@ -192,6 +192,11 @@ export type RoadmapEvent =
       id?: string
       priority?: RoadmapPriority | null
       backlog?: boolean
+      /**
+       * A whole track put on hold until a condition (one sentence: when to resume), or resumed (null).
+       * Planned and wanted, but waiting on purpose; per field, like the backlog flag.
+       */
+      hold?: string | null
       /** A whole track archived (true) or brought back (false). The person's word only. */
       archived?: boolean
       /**
@@ -325,6 +330,8 @@ export type RoadmapTrack = {
   priority?: RoadmapPriority
   /** The whole track set aside: out of the main list, the status line and next work. */
   backlog: boolean
+  /** On hold: wanted, but waiting on purpose until this condition (one sentence). Out of next work. */
+  hold?: string
   /** Archived by the person: hidden everywhere but the Backlog tab and history, restorable. */
   archived: boolean
   /** The person declared it done, whatever its steps say (see `trackDone`). */

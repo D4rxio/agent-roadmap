@@ -9,6 +9,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Your own order of projects.** In Full, ← → beside the project shown move it in the project row; the
   order is stored in the journal (a `setting` with `projectOrder`, yours only) and is the same in every chat.
 
+- **On hold: a track waiting on purpose.** A new track state between To do and Backlog for a track that is
+  planned and wanted but waits for a condition. ⋯ → On hold asks for one sentence, "Resume when …", shown
+  under the track's title (one line in Focus); ▶ Resume brings it back. Its steps keep their states and are
+  left out of next work, with the same warning as the backlog in a session's context and a step's brief.
+  An agent may propose it (`roadmap mark <track>/* --hold "…"`, `none` to resume); the person's word stands.
+  In the journal: `hold` on a track-level `triage`.
+
 ### Changed
 - **Projects no longer sort by name.** Until you set an order, this chat's project comes first, then the
   most recently active; All stays last.

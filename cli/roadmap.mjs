@@ -21,6 +21,7 @@
 //                                       change one step's title or brief ("" clears a text); --review only
 //                                       raises its policy (lowering is the person's, in the Roadmap pane)
 //   roadmap mark <ref> [status] [--evidence …] [--note …] [--reason …] [--to <ref>] [--priority P0-P3|none] [--backlog true|false]
+//               [--hold "resume when …"|none]   (hold: <track>/* only — propose putting the whole track on hold)
 //                                       status: todo running done failed blocked skipped moved; with no
 //                                       status, --evidence / --note only add to the step's history
 //                                       (skipped needs --reason; moved needs --to and --reason: the obligation
@@ -387,6 +388,7 @@ switch (command) {
           to: flags.to,
           priority: flags.priority,
           backlog: flags.backlog,
+          hold: flags.hold === true ? undefined : flags.hold,
           reopen: yes(flags.reopen),
           order: flags.order,
         }),

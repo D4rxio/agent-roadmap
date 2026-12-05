@@ -155,8 +155,10 @@ Any tool may read it, and append to it under the same rules, so other agents and
   writer names one. It does not take the track's default.
 - `triage` is planning, not execution: `priority` is `P0` (most urgent) … `P3`, `null` clears it;
   `backlog: true` sets a step aside (or, with no `id`, a whole track): it keeps its status but leaves
-  progress and the next-work list. Per field the person's latest word wins; an agent's applies only
-  where the person has said nothing.
+  progress and the next-work list. `hold: "<when to resume>"` (a whole track, no `id`) puts a track on
+  hold until that condition: its steps keep their states but leave the open list and next work; `hold: null`
+  resumes it. Per field the person's latest word wins; an agent's applies only where the person has said
+  nothing.
 
 ## Archive
 

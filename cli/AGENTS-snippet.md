@@ -61,11 +61,13 @@ R="node ~/.claude/mods/roadmap/cli/roadmap.mjs"
 - **Not doing a step**: `$R mark <track>/<id> skipped --reason "why"` proposes leaving it out (not
   blocked, not failed — it will not be done); the person confirms the skip.
 - **Priorities and backlog**: `$R mark <track>/<id> --priority P1` or `--backlog true`
-  (`<track>/*` for a whole track). These are proposals: the person's own choice always stands. Asked to
+  (`<track>/*` for a whole track). A whole track planned but waiting on purpose may be proposed on hold:
+  `$R mark <track>/* --hold "resume when …"` (one sentence; `--hold none` proposes resuming it).
+  These are proposals: the person's own choice always stands. Asked to
   order the tracks, `$R mark --order a,b,c` proposes an order, first first; nothing moves until the person
   accepts it.
 - **No second model**: when the person has said none is at hand (a step's brief says so), a cross-model
   step takes a review from a fresh chat — not the one that did the work.
 
 Rules: you report, the person closes. A checkpoint you mark done waits for the person's confirmation in
-the Roadmap pane. Never work on a backlog step or track unless asked.
+the Roadmap pane. Never work on a backlog step, or a track in the backlog or on hold, unless asked.

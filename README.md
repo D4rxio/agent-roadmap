@@ -18,8 +18,8 @@ what happened across five chats, and a fresh session knows where things stand.
 
 - **Focus or Full** — the pane opens in Focus: the project, the tracks by state, this chat's step, Needs
   you and the list by priority. Full adds Days, Chains, the search, Copy, the sort and Working now.
-- **Tracks by state** — **In progress**, **To do**, **Backlog** and **Done**, with counts; the backlog is
-  grouped by track and folded; Working now hides agents quiet for a day.
+- **Tracks by state** — **In progress**, **To do**, **On hold**, **Backlog** and **Done**, with counts; a
+  track on hold says when to resume it; the backlog is grouped by track and folded; Working now hides agents quiet for a day.
 - **No second model at hand** — one switch, yours only: a cross-model step then takes a fresh chat's
   review, and each such pass stays marked **⚖↓ no 2nd model**. Without Codex, Needs you offers it once.
 - **An agent proposes, you order** — asked to order the tracks, an agent proposes; **Accept order** or
@@ -115,7 +115,7 @@ chats and agents work now. **Full** adds every view and control: Days and Chains
 sort (**Manual** — where you put the tracks — or **Priority**), Working now, and the **⚖ 2nd model** switch.
 
 **Tracks by state.** Below the project row, **In progress** (tracks where some step has started),
-**To do** (open tracks where nothing has), **Backlog** and **Done**, each with its count. With nothing
+**To do** (open tracks where nothing has), **On hold**, **Backlog** and **Done**, each with its count. With nothing
 started yet, In progress shows the tracks to do. In Full, **View** shows the open tracks as a **List**, as
 **Days** or as **Chains**.
 
@@ -150,6 +150,11 @@ started yet, In progress shows the tracks to do. In Full, **View** shows the ope
   the folded steps, and **⤢ Wide** to open the diagram alone in a wide pane (Esc closes it). No dates,
   no time axis. **⧉ Copy as Mermaid** gives the same diagram as a
   ```` ```mermaid ```` block that GitHub, GitLab and Gitea render — paste it into a PR, an issue or a doc.
+- **On hold.** A track planned and wanted but waiting on purpose — "after the upload ships", "before a
+  second API instance" — goes **On hold** under its **⋯**, with one sentence saying when to resume it; that
+  sentence shows under its title (in Focus the track is one line with it). Its steps keep their states, and
+  agents do not take them, as with the backlog; **▶ Resume** brings it back. An agent may propose a hold;
+  your word stands. On hold and the backlog exclude each other: going to one leaves the other.
 - **Done, Backlog, Abandoned.** A track is **✓ Done** when every step is done, skipped or moved — done
   is done, whatever was decided on the way — and **Close** puts it in the **Done** tab. You can also close
   one as done yourself, open steps and all. **Backlog** is what will be done later (**↺ Restore** brings it

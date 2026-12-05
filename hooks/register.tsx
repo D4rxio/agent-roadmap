@@ -25,6 +25,7 @@ import {
   trackMarkdown,
   transientProject,
   policyShort,
+  setAside,
 } from './model'
 import { addAction, checkMove, doneAction, editAction, markAction, planAction, reviewAction, statusAction, stepAction } from './actions'
 import type { ActionContext, ActionResult } from './actions'
@@ -304,7 +305,7 @@ async function republish($: EngineInterface) {
   await update($, board, () => next)
   const live = next.sessions.filter(s => s.isLive).length
   const running = next.agents.filter(a => a.status === 'running').length
-  const tracks = next.tracks.filter(t => !t.backlog && !t.archived).map(t => {
+  const tracks = next.tracks.filter(t => !setAside(t)).map(t => {
     const { done, total } = progress(t)
     return `${t.name} ${done}/${total}`
   })
@@ -569,14 +570,14 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
         const p = await paneSettings($)
         const stored = String(await read($, view))
         const tab =
-          stored === 'backlog' || stored === 'done'
+          stored === 'backlog' || stored === 'done' || stored === 'hold'
             ? stored
             : stored === 'days' || (p.mode === 'full' && p.shape === 'days')
               ? 'days'
               : 'tracks'
         const text = viewMarkdown(forProject(await read($, board), shown), tab, Date.now(), tz)
         const done = await $.ui.copy({ text, surface: surface as never })
-        $.ui.toast(done.isCopied ? `⧉ ${tab === 'tracks' ? 'Tracks' : tab === 'days' ? 'Days' : tab === 'done' ? 'Done' : 'Backlog'} copied` : `Could not copy: ${done.reason}`)
+        $.ui.toast(done.isCopied ? `⧉ ${tab === 'tracks' ? 'Tracks' : tab === 'days' ? 'Days' : tab === 'done' ? 'Done' : tab === 'hold' ? 'On hold' : 'Backlog'} copied` : `Could not copy: ${done.reason}`)
       })(),
     onCopyText: (text, surface) =>
       void (async () => {
@@ -599,6 +600,7 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
     onBacklog: (track, id, backlog) => void personTriage($, track, id, { backlog }),
     onTrackPriority: (track, priority) => void personTrackTriage($, track, { priority }),
     onTrackBacklog: (track, backlog) => void personTrackTriage($, track, { backlog }),
+    onTrackHold: (track: string, hold: string | null) => void personTrackTriage($, track, { hold }),
     onTrackRank: (track: string, rank: number) => void personTrackTriage($, track, { rank }),
     onArchive: (track, archived, done) => void personArchive($, track, archived, done),
     onTrackDone: (track: string) => void personArchive($, track, true, true),
@@ -741,9 +743,19 @@ async function personSecondModel($: EngineInterface, on: boolean) {
   $.ui.toast(on ? '⚖ Second model on: cross-model reviews need another model again' : '⚖ No second model: a fresh chat reviews cross-model steps')
 }
 
-async function personTrackTriage($: EngineInterface, track: string, change: { priority?: RoadmapPriority | null; backlog?: boolean; rank?: number }) {
+async function personTrackTriage($: EngineInterface, track: string, change: { priority?: RoadmapPriority | null; backlog?: boolean; hold?: string | null; rank?: number }) {
+  const said =
+    change.hold !== undefined
+      ? change.hold ? `⏸ ${track} on hold` : `▶ ${track} resumed`
+      : change.backlog !== undefined
+        ? change.backlog ? `${track} moved to backlog` : `↺ ${track} restored`
+        : undefined
+  // On hold and the backlog are two places a track waits: going to one leaves the other.
+  const t = change.backlog || change.hold ? (await read($, board)).tracks.find(x => x.name === track) : undefined
+  if (change.backlog && t?.hold) change = { ...change, hold: null }
+  if (change.hold && t?.backlog) change = { ...change, backlog: false }
   await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track, ...change, origin: 'person' })
-  if (change.backlog !== undefined) $.ui.toast(change.backlog ? `${track} moved to backlog` : `↺ ${track} restored`)
+  if (said) $.ui.toast(said)
 }
 
 /** The person archives a track or brings it back: their decision alone, so only the pane writes it. */
@@ -1030,7 +1042,9 @@ export const register: Register = on => {
         '("#<track>/<id>" in the Agent description) report themselves. You may also propose `priority` ' +
         '(P0 most urgent … P3, or "none") or `backlog` (true sets a step aside, false brings it back); the ' +
         'person\'s own choice of either always stands over yours. `step` "<track>/*" sets them for a whole ' +
-        'track. Never work on a backlog step or track unless asked. Status "skipped" (with a short `reason`) ' +
+        'track; for a whole track you may also propose `hold`: one sentence saying when to resume it (a track ' +
+        'planned and wanted but waiting on purpose, e.g. "after the upload ships"; "none" proposes resuming it). ' +
+        'Never work on a backlog step or a backlog or on-hold track unless asked. Status "skipped" (with a short `reason`) ' +
         'proposes leaving a step out — not blocked, not failed, just not going to be done; the person confirms it. ' +
         'Status "moved" (with `to`, the step that now carries it, and a `reason`) proposes handing a step\'s obligation ' +
         'to another step — the work still has to be done, there; its dependents then wait on that step, and its review ' +
@@ -1044,6 +1058,7 @@ export const register: Register = on => {
           status: { type: 'string', enum: STATUSES.filter(x => x !== 'awaiting') },
           priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3', 'none'] },
           backlog: { type: 'boolean' },
+          hold: { type: 'string', description: 'With step "<track>/*": put the whole track on hold until this condition (one sentence); "none" resumes it.' },
           reason: { type: 'string', description: 'Required with status "skipped" (why it will not be done) or "moved" (why it moved).' },
           reopen: {
             type: 'boolean',

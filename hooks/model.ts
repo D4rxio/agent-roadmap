@@ -773,7 +773,7 @@ export function attention(board: RoadmapBoard): {
   brokenMoves: RoadmapStep[]
   unblocked: RoadmapStep[]
 } {
-  const all = board.tracks.filter(t => !t.backlog && !t.archived).flatMap(t => t.steps)
+  const all = board.tracks.filter(t => !setAside(t)).flatMap(t => t.steps)
   // What waits for the person's word waits whatever the track: a step in a set-aside track can still hold
   // up work elsewhere (its dependents), so it is never hidden with the rest of its track.
   const open = board.tracks.filter(t => !t.archived).flatMap(t => t.steps)
@@ -876,6 +876,7 @@ function applyTriage(
   type Said = { at: number; person: boolean; by: string }
   const prio = new Map<string, Said & { value: RoadmapPriority | null }>()
   const back = new Map<string, Said & { value: boolean }>()
+  const hold = new Map<string, Said & { value: string | null }>()
   const archived = new Map<string, boolean>()
   const declared = new Map<string, boolean>()
   const ranked = new Map<string, number>()
@@ -891,6 +892,9 @@ function applyTriage(
     }
     if (e.backlog !== undefined && wins(back.get(k), { at: e.at, person, by })) {
       back.set(k, { at: e.at, person, by, value: e.backlog })
+    }
+    if (e.hold !== undefined && e.id === undefined && wins(hold.get(k), { at: e.at, person, by })) {
+      hold.set(k, { at: e.at, person, by, value: typeof e.hold === 'string' && e.hold.trim() ? e.hold.trim() : null })
     }
     // Archiving is the person's decision alone: a worker's word on it is ignored.
     if (e.archived !== undefined && person && e.id === undefined) archived.set(e.track, e.archived)
@@ -911,7 +915,9 @@ function applyTriage(
     const tp = prio.get(t.name)
     const tb = back.get(t.name)
     t.priority = tp?.value ?? undefined
+    const th = hold.get(t.name)
     t.backlog = tb?.value === true
+    t.hold = th?.value ?? undefined
     t.archived = archived.get(t.name) === true
     t.doneByPerson = declared.get(t.name) === true || undefined
     t.rank = ranked.get(t.name) ?? t.createdAt
@@ -919,7 +925,7 @@ function applyTriage(
       t.project = placed.get(t.name) ?? undefined
       t.projectBy = 'you'
     }
-    t.triagedBy = [tp, tb].filter((x): x is NonNullable<typeof x> => !!x).sort((x, y) => y.at - x.at)[0]?.by
+    t.triagedBy = [tp, tb, th].filter((x): x is NonNullable<typeof x> => !!x).sort((x, y) => y.at - x.at)[0]?.by
     for (const s of t.steps) {
       const k = `${t.name}/${s.id}`
       const p = prio.get(k)
@@ -930,6 +936,11 @@ function applyTriage(
       s.triagedBy = last?.by
     }
   }
+}
+
+/** A track out of the open list: archived, on hold, or set aside in the backlog. */
+export function setAside(t: Pick<RoadmapTrack, 'backlog' | 'archived' | 'hold'>): boolean {
+  return t.backlog || t.archived || !!t.hold
 }
 
 /** The model family an actor belongs to: `claude`, `codex`, … (`claude-opus` and `claude` are one). */
@@ -1068,7 +1079,7 @@ function chainsOf(tracks: Map<string, RoadmapTrack>, sessions: Map<string, Roadm
   const open = (ref: string) => {
     const s = steps.get(ref)
     const t = owner.get(ref)
-    return !!s && OPEN.includes(s.status) && !s.backlog && !!t && !t.backlog && !t.archived
+    return !!s && OPEN.includes(s.status) && !s.backlog && !!t && !setAside(t)
   }
   const dependents = new Map<string, Set<string>>()
   for (const [ref, s] of steps) {
@@ -1164,7 +1175,7 @@ export function chainGraph(board: RoadmapBoard, project?: string, opts: { track?
   const every = new Map<string, RoadmapStep>()
   for (const t of board.tracks) for (const s of t.steps) every.set(`${t.name}/${s.id}`, s)
   // By name, not by recent activity: the same plan always draws (and exports) the same way.
-  const tracks = board.tracks.filter(t => !t.backlog && !t.archived).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  const tracks = board.tracks.filter(t => !setAside(t)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   const order = new Map(tracks.map((t, i) => [t.name, i]))
   const steps = new Map<string, { t: RoadmapTrack; s: RoadmapStep; at: number }>()
   for (const t of tracks) t.steps.forEach((s, i) => { if (!s.backlog) steps.set(`${t.name}/${s.id}`, { t, s, at: i }) })
@@ -1442,7 +1453,7 @@ export function brief(board: RoadmapBoard, track: string, id: string, me?: strin
   )
   const lines = [
     `${track}/${id} — ${s.title}`,
-    `Track: ${t.title}${t.backlog ? ' (track in backlog)' : ''} · phase: ${s.phase}${t.project ? ` · project: ${(board.projects ?? []).find(p => p.key === t.project)?.name ?? projectLabel(t.project)}` : ''}`,
+    `Track: ${t.title}${t.hold ? ` (TRACK ON HOLD until: ${t.hold} — do not work on it unless asked)` : t.backlog ? ' (track in backlog)' : ''} · phase: ${s.phase}${t.project ? ` · project: ${(board.projects ?? []).find(p => p.key === t.project)?.name ?? projectLabel(t.project)}` : ''}`,
     `Status: ${s.status}${s.status === 'skipped' ? ` (${s.skipReason ?? 'no reason'})` : ''}${s.status === 'awaiting' && s.proposed === 'skipped' ? ` (a skip is proposed: ${s.skipReason ?? 'no reason'})` : ''}${s.status === 'awaiting' && s.proposed === 'moved' ? ` (a move to ${s.movedTo ?? '?'} is proposed: ${s.moveReason ?? 'no reason'})` : ''}${s.priority ? ` · priority ${s.priority}` : ''}${s.backlog ? ' · IN BACKLOG — do not work on it unless asked' : ''}${s.checkpoint ? ' · checkpoint: the person closes it' : ''}${s.addedBy ? ' · added by the person' : ''}`,
     s.stale
       ? 'Stale: marked running, but no chat or agent has been on it for hours — probably abandoned. Take it over (mark it running) or ask the person.'
@@ -1543,7 +1554,7 @@ export function summary(whole: RoadmapBoard, opts: { open?: number; project?: st
   const here = opts.project && opts.project !== '*' ? (whole.projects ?? []).find(p => p.key === opts.project) : undefined
   if (here) lines.push(`Project: ${here.name}`)
   if (!board.tracks.some(x => !x.archived)) lines.push('- no tracks in this project yet')
-  for (const t of board.tracks.filter(x => !x.backlog && !x.archived)) {
+  for (const t of board.tracks.filter(x => !setAside(x))) {
     const { done, total } = progress(t)
     const chain = [t.next ? `next: ${t.next}` : '', (t.longest ?? 0) > 1 ? `longest open chain: ${t.longest} steps` : ''].filter(Boolean)
     lines.push(`- ${t.priority ? `${t.priority} ` : ''}${t.name} — ${t.title}: ${done}/${total} done${chain.length ? ` (${chain.join('; ')})` : ''}`)
@@ -1605,7 +1616,11 @@ export function summary(whole: RoadmapBoard, opts: { open?: number; project?: st
   if (abandoned.length) {
     lines.push(`- abandoned tracks (started, then dropped by the person; not to work on): ${abandoned.map(x => x.name).join(', ')}`)
   }
-  const shelvedTracks = board.tracks.filter(x => x.backlog && !x.archived)
+  const heldTracks = board.tracks.filter(x => x.hold && !x.archived)
+  if (heldTracks.length) {
+    lines.push(`- tracks on hold (waiting on purpose, not to work on unless asked): ${heldTracks.map(x => `${x.name} (resume when: ${x.hold})`).join('; ')}`)
+  }
+  const shelvedTracks = board.tracks.filter(x => x.backlog && !x.hold && !x.archived)
   if (shelvedTracks.length) {
     lines.push(`- tracks in backlog (set aside whole, not to work on unless asked): ${shelvedTracks.map(x => x.name).join(', ')}`)
   }
@@ -1764,7 +1779,7 @@ export function doneSeries(board: RoadmapBoard, now: number, offsetMin: number, 
 
 export function trackMarkdown(track: RoadmapTrack, now: number, offsetMin: number, board?: RoadmapBoard): string {
   const { done, total } = progress(track)
-  const lines = [`## ${track.title} — ${total ? Math.round((done / total) * 100) : 0}% (${done}/${total})`, '']
+  const lines = [`## ${track.title} — ${total ? Math.round((done / total) * 100) : 0}% (${done}/${total})`, ...(track.hold ? ['', `On hold — resume when: ${track.hold}`] : []), '']
   for (const p of track.phases) {
     const own = track.steps.filter(s => p.stepIds.includes(s.id))
     const own2 = own.filter(s => !s.backlog)
@@ -1821,7 +1836,7 @@ export function viewMarkdown(board: RoadmapBoard, view: string, now: number, off
     return out.join('\n\n') || 'Nothing in the last two weeks.'
   }
   if (view === 'backlog') {
-    const whole = board.tracks.filter(t => t.backlog && !t.archived)
+    const whole = board.tracks.filter(t => t.backlog && !t.hold && !t.archived)
     const steps = board.tracks.filter(t => !t.archived).flatMap(t => t.steps.filter(s => s.backlog).map(s => ({ t, s })))
     const parts = [
       ...(steps.length
@@ -1830,6 +1845,9 @@ export function viewMarkdown(board: RoadmapBoard, view: string, now: number, off
       ...whole.map(t => trackMarkdown(t, now, offsetMin, board)),
     ]
     return parts.join('\n\n') || 'The backlog is empty.'
+  }
+  if (view === 'hold') {
+    return board.tracks.filter(t => t.hold && !t.archived).map(t => trackMarkdown(t, now, offsetMin, board)).join('\n\n') || 'No track is on hold.'
   }
   if (view === 'done') {
     const closed = board.tracks.filter(t => t.archived && trackDone(t))
@@ -1840,7 +1858,7 @@ export function viewMarkdown(board: RoadmapBoard, view: string, now: number, off
     ]
     return parts.join('\n\n') || 'Nothing closed yet.'
   }
-  return board.tracks.filter(t => !t.backlog && !t.archived).map(t => trackMarkdown(t, now, offsetMin, board)).join('\n\n')
+  return board.tracks.filter(t => !setAside(t)).map(t => trackMarkdown(t, now, offsetMin, board)).join('\n\n')
 }
 
 export function boardMarkdown(board: RoadmapBoard, now: number, offsetMin: number): string {

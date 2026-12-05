@@ -81,7 +81,13 @@ function hiddenNote(ctx: ActionContext, extra: RoadmapEvent[], track: string, id
   const board = fold([...ctx.events, ...extra], [], ctx.now)
   const t = board.tracks.find(x => x.name === track)
   const s = t?.steps.find(x => x.id === id)
-  if (!t || !s || s.backlog || !(t.backlog || t.archived)) return ''
+  if (!t || !s || s.backlog || !(t.backlog || t.archived || t.hold)) return ''
+  if (t.hold && !t.archived) {
+    return (
+      `\nNote: track ${track} is on hold until: ${t.hold}. Its steps are not to be worked on unless the person asks; ` +
+      `${track}/${id} shows only under On hold until the person resumes the track (in the Roadmap pane). If it should be worked on now, tell them.`
+    )
+  }
   return (
     `\nNote: track ${track} is ${t.archived ? 'archived' : 'set aside in the backlog'}, so ${track}/${id} does not show in Tracks or ` +
     `Chains — only under ${t.archived ? 'the archive' : 'Backlog'} — until the person brings the track back (in the Roadmap pane). ` +
@@ -381,13 +387,20 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
         : undefined
   const backlog =
     typeof input.backlog === 'boolean' ? input.backlog : input.backlog === 'true' ? true : input.backlog === 'false' ? false : undefined
+  // On hold, for a whole track: one sentence saying when to resume it; "none" (or false, or empty) proposes resuming it.
+  const hold =
+    input.hold === undefined || input.hold === null
+      ? undefined
+      : input.hold === false || ['', 'none', 'false'].includes(String(input.hold).trim().toLowerCase())
+        ? null
+        : String(input.hold).trim()
   if (input.status !== undefined && !status) {
     return refused(`Unknown status; use one of ${STATUSES.filter(s => s !== 'awaiting').join(', ')}.`)
   }
   const evidence = text(input.evidence)
   const note = text(input.note)
-  if (!status && priority === undefined && backlog === undefined && !evidence && !note) {
-    return refused('Give a status, a priority (P0…P3 or none), backlog (true/false), or evidence / a note to add to the step\'s history.')
+  if (!status && priority === undefined && backlog === undefined && hold === undefined && !evidence && !note) {
+    return refused('Give a status, a priority (P0…P3 or none), backlog (true/false), hold (a whole track), or evidence / a note to add to the step\'s history.')
   }
   const reason = text(input.reason)
   if (status === 'skipped' && !reason) {
@@ -398,12 +411,13 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
   if (whole) {
     const name = slug(whole[1] ?? '')
     if (!now.tracks.some(t => t.name === name)) return refused(`No track "${name}".`)
-    if (status) return refused('A whole track takes a priority or backlog, not a status.')
-    if (priority === undefined && backlog === undefined) return refused('Evidence and notes go on a step, not a whole track.')
-    const ev: RoadmapEvent = { kind: 'triage', at: ctx.now, session: ctx.session, track: name, priority, backlog, origin: 'agent' }
+    if (status) return refused('A whole track takes a priority, backlog or hold, not a status.')
+    if (priority === undefined && backlog === undefined && hold === undefined) return refused('Evidence and notes go on a step, not a whole track.')
+    const ev: RoadmapEvent = { kind: 'triage', at: ctx.now, session: ctx.session, track: name, priority, backlog, hold, origin: 'agent' }
     const t = fold([...ctx.events, ev], [], ctx.now).tracks.find(x => x.name === name)
     const kept = t?.triagedBy === 'you' ? " (the person's own choice stands)" : ''
-    return { ok: true, text: `${name}: priority ${t?.priority ?? 'none'}, ${t?.backlog ? 'in backlog' : 'active'}${kept}.`, emit: [ev] }
+    const where = t?.hold ? `on hold until: ${t.hold}` : t?.backlog ? 'in backlog' : 'active'
+    return { ok: true, text: `${name}: priority ${t?.priority ?? 'none'}, ${where}${kept}.`, emit: [ev] }
   }
   const ref = parseRef(String(input.step ?? ''), now.tracks, ctx.track)
   if (!ref || !now.tracks.find(t => t.name === ref.track)?.steps.some(s => s.id === ref.id)) return unknownStep(ctx, input.step)
@@ -439,6 +453,7 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
   if (priority !== undefined || backlog !== undefined) {
     emit.push({ kind: 'triage', at: ctx.now, session: ctx.session, track: ref.track, id: ref.id, priority, backlog, origin: 'agent' })
   }
+  if (hold !== undefined) return refused('`hold` is for a whole track: pass step "<track>/*" with one sentence saying when to resume it.')
   if (!status) {
     // Evidence or a note alone joins the step's history and changes nothing else: not its status, not
     // whether its review counts (a pass counts for work reported done before it, and this reports none).
@@ -479,7 +494,7 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
         : `${ref2} → ${s?.status ?? status}.`
   return {
     ok: true,
-    text: said,
+    text: said + (status === 'running' ? hiddenNote(ctx, emit, ref.track, ref.id) : ''),
     emit,
     track: ref.track,
     focus: status === 'running' ? ref2 : undefined,
