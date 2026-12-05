@@ -5,10 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-05
+
 ### Added
 - **Your own order of projects.** In Full, ← → beside the project shown move it in the project row; the
   order is stored in the journal (a `setting` with `projectOrder`, yours only) and is the same in every chat.
-
 - **On hold: a track waiting on purpose.** A new track state between To do and Backlog for a track that is
   planned and wanted but waits for a condition. ⋯ → On hold asks for one sentence, "Resume when …", shown
   under the track's title (one line in Focus); ▶ Resume brings it back. Its steps keep their states and are
@@ -336,6 +337,7 @@ a daily timeline, priorities and a backlog for steps and whole tracks, the perso
 person-confirmed checkpoints, subagents ticking off their steps, Copy as Markdown, and an append-only
 event journal so parallel sessions never lose each other's updates.
 
+[0.9.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.9.0
 [0.8.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.8.0
 [0.7.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.7.0
 [0.6.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.6.0
