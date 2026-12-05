@@ -1008,7 +1008,7 @@ function byProject(d: PaneData, tracks: RoadmapTrack[]): { key: string | undefin
 
 function tracksView(els: Els, d: PaneData) {
   const { Box, Text } = els
-  const q = d.mode === 'full' ? (d.search ?? '').trim() : ''
+  const q = (d.search ?? '').trim()
   if (!q) {
     // With nothing started yet, In progress shows what there is to do rather than an empty list.
     const asked = stateOf(d) === 'todo' ? 'todo' : 'tracks'
@@ -1018,14 +1018,14 @@ function tracksView(els: Els, d: PaneData) {
     const named = groups.some(g => g.key !== undefined)
     if (!shown.length) {
       return [
-        d.mode === 'full' ? searchBox(els, d) : null,
+        searchBox(els, d),
         <Text key="none-here" dimColor>
           {asked === 'tracks' ? 'No open tracks.' : 'Nothing waits to start: every open track has begun (In progress).'}
         </Text>,
       ]
     }
     return [
-      d.mode === 'full' ? searchBox(els, d) : null,
+      searchBox(els, d),
       fallback ? <Text key="none-started" dimColor>Nothing has started yet — the tracks to do:</Text> : null,
       ...groups.map(g => (
         <Box key={`group-${g.key ?? '-'}`} flexDirection="column">

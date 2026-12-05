@@ -17,7 +17,7 @@ what happened across five chats, and a fresh session knows where things stand.
 ## What's new in 0.8.0
 
 - **Focus or Full** — the pane opens in Focus: the project, the tracks by state, this chat's step, Needs
-  you and the list by priority. Full adds Days, Chains, the search, Copy, the sort and Working now.
+  you and the list by priority. Full adds Days, Chains, Copy, the sort and Working now; the search is in both.
 - **Tracks by state** — **In progress**, **To do**, **On hold**, **Backlog** and **Done**, with counts; a
   track on hold says when to resume it; the backlog is grouped by track and folded; Working now hides agents quiet for a day.
 - **No second model at hand** — one switch, yours only: a cross-model step then takes a fresh chat's
@@ -111,7 +111,7 @@ or let it read and update one as it works. The pane opens on its own in the desk
 **Focus or Full.** The title row switches between them, and the choice is kept. **Focus** (the default)
 shows what matters now: the project, the tracks by state, this chat's step, Needs you and the list, ordered
 by priority (the most urgent open step first, then the most open steps), with one line saying how many
-chats and agents work now. **Full** adds every view and control: Days and Chains, the search, Copy, the
+chats and agents work now. The search above the list is in both. **Full** adds every view and control: Days and Chains, Copy, the
 sort (**Manual** — where you put the tracks — or **Priority**), Working now, and the **⚖ 2nd model** switch.
 
 **Tracks by state.** Below the project row, **In progress** (tracks where some step has started),

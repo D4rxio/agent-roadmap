@@ -3682,13 +3682,13 @@ test('the pane: Focus by default, Full on demand; tracks by state; Working now f
   await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Focus: the states with counts; started tracks in In progress, the rest in To do; no views, no search.
+  // Focus: the states with counts; started tracks in In progress, the rest in To do; no views; the search stays.
   expect(await ui.find({ text: /In progress 1/ })).toBeDefined()
   expect(await ui.find({ text: /To do 1/ })).toBeDefined()
   expect(await ui.find({ text: /API v2/ })).toBeDefined()
   expect(await ui.find({ text: /Web app/ })).toBe(undefined)
   expect(await ui.find({ key: 'shape-days' })).toBe(undefined)
-  expect(await ui.find({ key: 'search' })).toBe(undefined)
+  expect(await ui.find({ key: 'search' })).toBeDefined()
   expect(await ui.find({ text: /Forgotten helper/ })).toBe(undefined)
   await ui.press({ key: 'view-todo' })
   expect(await ui.find({ text: /Web app/ })).toBeDefined()

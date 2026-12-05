@@ -19,6 +19,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 - **Projects no longer sort by name.** Until you set an order, this chat's project comes first, then the
   most recently active; All stays last.
+- **The search is in Focus too**, not only in Full.
 - **The notice after an update is short:** `Updated — /reload-plugins` with Copy, so it no longer gets cut off.
 
 ## [0.8.0] — 2026-12-05
