@@ -11,8 +11,21 @@ Every Claude Code session reads the same state when it starts and writes back wh
 tick off their own steps; you see the whole picture in a side pane. You no longer have to piece together
 what happened across five chats, and a fresh session knows where things stand.
 
-<p align="center"><img src="docs/pane.svg" width="720" alt="The Roadmap pane: tabs and projects, the step this chat holds, search, Needs you with a cross-model review to confirm (with what the reviewer declared), a proposed move from a track in the backlog with Confirm move and Reject, and a step unblocked today; an open track whose header counts a lowered review, a step that passed a lowered review with findings not reviewed again, a step's actions open under ⋯ (Done, Priority, Copy, Skip, Review, Backlog), a skipped step, the person's own item, and the sessions and subagents working now"></p>
+<p align="center"><img src="docs/pane.svg" width="720" alt="The Roadmap pane in Full: the Focus / Full switch, the second-model switch and Copy; the project row; tracks by state (In progress, To do, Backlog, Done) with counts; the List / Days / Chains view and the Manual / Priority sort; the step this chat holds, search, Needs you with a cross-model review to confirm (with what the reviewer declared), a proposed move from a track in the backlog with Confirm move and Reject, and a step unblocked today; an open track whose header counts a lowered review, a step that passed a lowered review with findings not reviewed again, a step's actions open under ⋯ (Done, Priority, Copy, Skip, Review, Backlog), a skipped step, the person's own item, and Working now opened, with older agents hidden"></p>
 <p align="center"><sub>Illustration with sample data.</sub></p>
+
+## What's new in 0.8.0
+
+- **Focus or Full** — the pane opens in Focus: the project, the tracks by state, this chat's step, Needs
+  you and the list by priority. Full adds Days, Chains, the search, Copy, the sort and Working now.
+- **Tracks by state** — **In progress**, **To do**, **Backlog** and **Done**, with counts; the backlog is
+  grouped by track and folded; Working now hides agents quiet for a day.
+- **No second model at hand** — one switch, yours only: a cross-model step then takes a fresh chat's
+  review, and each such pass stays marked **⚖↓ no 2nd model**. Without Codex, Needs you offers it once.
+- **An agent proposes, you order** — asked to order the tracks, an agent proposes; **Accept order** or
+  **Reject** in Needs you. A step meant to be worked on in a set-aside track is pointed out.
+- **Codex reviews from anywhere** — `review --codex-session <id> [--codex-home <dir>]` carries over a Codex
+  review run outside claudex-loop, its verdict still read from Codex's own log.
 
 ## What's new in 0.7.0
 
