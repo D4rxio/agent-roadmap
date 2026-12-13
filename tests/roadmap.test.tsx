@@ -4,7 +4,7 @@ import { addAction, checkMove, codexReviewAction, doneAction, editAction, markAc
 import { inTime, versionAtLeast } from '../hooks/register'
 import { chainSvg, matches, whoseReview } from '../hooks/view'
 
-import { orderProjects, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
+import { orderProjects, trackDone, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
 import type { RoadmapEvent } from '../types'
 
 const PANE = {
@@ -1814,8 +1814,10 @@ test('moved: a step hands its obligation to another; the person confirms; depend
   expect(brief(board(m), 'api', '1')).toContain('its obligation now lives in api/2')
   expect(brief(board(m), 'api', '2')).toContain('Also answers for: api/1')
   expect(brief(board(m), 'api', '3')).toContain('this waits on that step now')
-  expect(summary(board(m))).toContain('moved (obligation handed to another step): api/1 → api/2')
-  expect(trackMarkdown(board(m).tracks[0]!, 9999, 0)).toContain('[>] api/1 Fence — moved to api/2')
+  // A confirmed move shows only where it went: the old place drops it from the summary and Markdown.
+  expect(summary(board(m))).not.toContain('moved (obligation handed to another step)')
+  expect(summary(board(m))).toContain('[also answers for api/1]')
+  expect(trackMarkdown(board(m).tracks[0]!, 9999, 0)).not.toContain('api/1 Fence')
 
   // A chain resolves to its end, which answers for every step moved along it.
   const chain = [...m, moveBy(400, '2', 'api/4')]
@@ -2568,12 +2570,12 @@ test('the chain graph: boxes and arrows left to right, moves dashed, the longest
     word(4, 'web', '2', 'moved', { movedTo: 'web/1', reason: 'r' }),
   ]
   const g = chainGraph(fold(events, [], 99))
-  // Only steps in some chain; a step alone stays out.
-  expect(g.nodes.map(n => n.ref)).toEqual(['api/1', 'api/2', 'api/3', 'web/1', 'web/2', 'web/3'])
+  // Only steps in some chain; a step alone stays out, and so does one moved away for good.
+  expect(g.nodes.map(n => n.ref)).toEqual(['api/1', 'api/2', 'api/3', 'web/1', 'web/3'])
   const col = (ref: string) => g.nodes.find(n => n.ref === ref)!.layer
   expect([col('api/1'), col('api/2'), col('api/3'), col('web/1'), col('web/3')]).toEqual([0, 1, 2, 2, 3])
-  // A move is a dashed arrow to where it went; what waited on the moved step now hangs off the target.
-  expect(g.edges.filter(e => e.moved).map(e => `${e.from}->${e.to}`)).toEqual(['web/2->web/1'])
+  // What waited on the moved step now hangs off the target.
+  expect(g.edges.filter(e => e.moved).map(e => `${e.from}->${e.to}`)).toEqual([])
   expect(g.edges.some(e => e.to === 'web/3' && e.from === 'web/1')).toBe(true)
   expect(g.edges.some(e => e.to === 'web/3' && e.from === 'web/2')).toBe(false)
   // The longest open chain: api/2 → web/1 → web/3 (three open steps), not through the done api/1.
@@ -2583,7 +2585,7 @@ test('the chain graph: boxes and arrows left to right, moves dashed, the longest
   expect(m.startsWith('```mermaid\nflowchart LR\n')).toBe(true)
   expect(m).toContain('One #quot;error#quot; format')
   expect(m).toContain('s_api_2f_3{{"⊘ api/3 Load test"}}:::blocked')
-  expect(m).toContain('s_web_2f_2 -.->|moved| s_web_2f_1')
+  expect(m).not.toContain('s_web_2f_2')
   for (const line of m.split('\n').filter(l => /^\s+s_/.test(l))) expect(/^\s+s_[A-Za-z0-9_]+/.test(line)).toBe(true)
   expect(mermaidOf(chainGraph(fold([...events].reverse(), [], 99)))).toBe(m)
   expect(mermaidOf(chainGraph(fold([...events, word(5, 'web', '1', 'running')], [], 99))).split('\n').length).toBe(m.split('\n').length)
@@ -2595,8 +2597,6 @@ test('the chain graph: boxes and arrows left to right, moves dashed, the longest
     '   → ⊘ api/3 Load test',
     '   → ⊘ web/1 Billing  ★',
     '   → ⊘ web/3 Export  ★',
-    '↪ web/2 Old view',
-    '↪ ⊘ web/1 (above)',
   ])
   const loop = chainGraph(fold([plan(1, 'x', [{ id: '1', title: 'One', blockedBy: ['2'] }, { id: '2', title: 'Two', blockedBy: ['1'] }])], [], 9))
   expect(chainText(loop).length).toBeGreaterThan(0)
@@ -3828,5 +3828,105 @@ test('from the pane: On hold asks when to resume, shows under its tab with the c
   expect(await ui.find({ text: /No track is on hold/ })).toBeDefined()
   await ui.press({ key: 'view-tracks' })
   expect(await ui.find({ text: /API v2/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a confirmed move leaves its old track: shown only where it went; a proposal stays; a rejection brings it back', async () => {
+  const off = { required: false }
+  const plan = (track: string, steps: object[], at = 1) =>
+    ({ kind: 'plan', at, session: 's', track, phases: [{ name: 'P', steps: steps.map(x => ({ review: off, ...x })) }] }) as RoadmapEvent
+  const word = (at: number, track: string, id: string, status: string, origin = 'person', extra: object = {}) =>
+    ({ kind: 'step', at, session: origin === 'person' ? 'p' : 'c', track, id, status, origin, actor: origin === 'person' ? 'person' : 'claude', ...extra }) as RoadmapEvent
+  const shelf = (at: number, track: string, id?: string) => ({ kind: 'triage', at, session: 'c', track, id, backlog: true, origin: 'agent' }) as RoadmapEvent
+  const move = (at: number, track: string, id: string, to: string, origin = 'person') => word(at, track, id, 'moved', origin, { movedTo: to, reason: 'carried on in the next track' })
+  // An old track: one step done, two set aside; a new track carries them on, itself set aside whole.
+  const base = [
+    plan('old', [{ id: '1', title: 'Shipped' }, { id: '2', title: 'Later A' }, { id: '3', title: 'Later B' }]),
+    plan('next', [{ id: '1', title: 'Later A' }, { id: '2', title: 'Later B' }, { id: '3', title: 'Waits on old B', blockedBy: ['old/3'] }], 2),
+    word(3, 'old', '1', 'done'),
+    shelf(4, 'old', '2'),
+    shelf(5, 'old', '3'),
+  ]
+  const moved = [...base, move(10, 'old', '2', 'next/1'), move(11, 'old', '3', 'next/2')]
+  const b = fold(moved, [], 99)
+  const old = b.tracks.find(t => t.name === 'old')!
+  // 1. Gone from the old track: summary (and so roadmap status), Markdown, the Backlog tab, Chains.
+  const text = summary(b)
+  expect(text).not.toContain('old/2 Later A')
+  expect(text).not.toContain('old/3 Later B')
+  expect(text).not.toMatch(/backlog \(set aside/)
+  expect(text).not.toMatch(/moved \(obligation handed/)
+  expect(text).toContain('[also answers for old/2]')
+  expect(trackMarkdown(old, 99, 0)).not.toContain('Later A')
+  expect(viewMarkdown(b, 'backlog', 99, 0)).not.toContain('old/')
+  expect(chainGraph(b).nodes.map(n => n.ref)).not.toContain('old/3')
+  // 3. What is left is all done: the track counts as done, ready to close.
+  expect(progress(old)).toEqual({ done: 1, total: 1 })
+  expect(trackDone(old)).toBe(true)
+  // 4. The old ref still answers, and what waited on it waits on where it went.
+  expect(brief(b, 'old', '2')).toContain('its obligation now lives in next/1')
+  expect(b.tracks.find(t => t.name === 'next')!.steps.find(s => s.id === '3')?.status).toBe('blocked')
+  const doneThere = fold([...moved, word(20, 'next', '2', 'done')], [], 99)
+  expect(doneThere.tracks.find(t => t.name === 'next')!.steps.find(s => s.id === '3')?.status).toBe('todo')
+  // 2. A move only proposed still shows in the old track, waiting for the person.
+  const proposed = fold([...base, move(10, 'old', '2', 'next/1', 'agent')], [], 99)
+  expect(summary(proposed)).toContain('old/2')
+  expect(trackMarkdown(proposed.tracks.find(t => t.name === 'old')!, 99, 0)).toContain('Later A')
+  // 5. Rejected: back in the old track.
+  const rejected = fold([...base, move(10, 'old', '2', 'next/1', 'agent'), word(12, 'old', '2', 'todo')], [], 99)
+  expect(summary(rejected)).toContain('old/2')
+  expect(rejected.tracks.find(t => t.name === 'old')!.steps.find(s => s.id === '2')?.status).toBe('todo')
+  // Within one track: the moved step leaves its place, the target stays.
+  const within = fold([plan('one', [{ id: '1', title: 'Fence' }, { id: '2', title: 'Unified fence' }]), move(5, 'one', '1', 'one/2')], [], 99)
+  const one = within.tracks[0]!
+  expect(trackMarkdown(one, 99, 0)).not.toContain('one/1 Fence')
+  expect(trackMarkdown(one, 99, 0)).toContain('Unified fence')
+  expect(summary(within)).not.toContain('one/1 Fence')
+  // A move whose target is gone (a broken chain) stays in view, to be seen to.
+  const broken = fold([plan('one', [{ id: '1', title: 'Fence' }, { id: '2', title: 'Unified fence' }]), move(5, 'one', '1', 'one/2'), { kind: 'edit', at: 6, session: 'p', track: 'one', id: '2', removed: true, origin: 'person' } as RoadmapEvent], [], 99)
+  expect(summary(broken)).toContain('chain broken')
+})
+
+test('from the pane: a confirmed move shows only in its new track, in Tracks and Backlog', async ($, on) => {
+  const off = { required: false }
+  const events: RoadmapEvent[] = [
+    { ...PLAN, phases: [{ name: 'Discovery', steps: [{ id: '1.1', title: 'Map endpoints', review: off }, { id: '1.2', title: 'Pagination', review: off }] }] } as RoadmapEvent,
+    { kind: 'plan', at: 1001, session: 's1', track: 'more', title: 'API more', phases: [{ name: 'P', steps: [{ id: '1', title: 'Paging, carried on', review: off }] }] } as RoadmapEvent,
+    { kind: 'triage', at: 1002, session: 'c', track: 'api', id: '1.2', backlog: true, origin: 'agent' } as RoadmapEvent,
+    { kind: 'step', at: 1003, session: 'p', track: 'api', id: '1.2', status: 'moved', movedTo: 'more/1', reason: 'r', origin: 'person', actor: 'person' } as RoadmapEvent,
+  ]
+  const files = new Map<string, string>(events.map((e, i) => [`/home/t/.claude/roadmap/events/${1000 + i}-o-x.json`, JSON.stringify(e)]))
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-seven' }))
+  on('store.get', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'mode-full' })
+  await ui.press({ key: 'view-todo' })
+  await ui.press({ key: 'fold-api' })
+  expect(await ui.find({ text: /Map endpoints/ })).toBeDefined()
+  expect(await ui.find({ text: /Pagination/ })).toBe(undefined)
+  expect(await ui.find({ text: /in backlog/ })).toBe(undefined)
+  await ui.press({ key: 'view-backlog' })
+  expect(await ui.find({ text: /backlog is empty/ })).toBeDefined()
   await ui.unmount()
 })

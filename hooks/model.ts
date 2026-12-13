@@ -1178,7 +1178,7 @@ export function chainGraph(board: RoadmapBoard, project?: string, opts: { track?
   const tracks = board.tracks.filter(t => !setAside(t)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   const order = new Map(tracks.map((t, i) => [t.name, i]))
   const steps = new Map<string, { t: RoadmapTrack; s: RoadmapStep; at: number }>()
-  for (const t of tracks) t.steps.forEach((s, i) => { if (!s.backlog) steps.set(`${t.name}/${s.id}`, { t, s, at: i }) })
+  for (const t of tracks) t.steps.forEach((s, i) => { if (!s.backlog && !movedAway(s)) steps.set(`${t.name}/${s.id}`, { t, s, at: i }) })
   const edges: ChainEdge[] = []
   // A step waiting on a moved step waits on where its obligation went: the arrow comes from there.
   // (Read over every track: the moved step may lie in a track set aside, its target in a live one.)
@@ -1534,6 +1534,15 @@ export function brief(board: RoadmapBoard, track: string, id: string, me?: strin
  * Done is done: every step finished, skipped or moved, whatever was decided on the way — or the person
  * declared the track done themselves.
  */
+/**
+ * A step whose move the person confirmed, its obligation living on in a step that exists: it is no longer
+ * shown in its old track (the step it went to says it also answers for it). It stays in the journal, its ref
+ * still resolves, and its dependents wait on where it went. A proposed move, or one whose chain broke, shows.
+ */
+export function movedAway(s: Pick<RoadmapStep, 'status' | 'movedFinal'>): boolean {
+  return s.status === 'moved' && !!s.movedFinal
+}
+
 export function trackDone(track: RoadmapTrack): boolean {
   if (track.doneByPerson) return true
   const { done, total } = progress(track)
@@ -1592,13 +1601,14 @@ export function summary(whole: RoadmapBoard, opts: { open?: number; project?: st
     if (skipped.length) {
       lines.push(`    skipped (decided not to do): ${skipped.map(s => `${t.name}/${s.id} — ${s.skipReason ?? 'no reason'}`).join('; ')}`)
     }
-    const moved = t.steps.filter(s => s.status === 'moved')
+    // A confirmed move shows only where it went; a broken one stays here, to be seen to.
+    const moved = t.steps.filter(s => s.status === 'moved' && !movedAway(s))
     if (moved.length) {
       lines.push(
         `    moved (obligation handed to another step): ${moved.map(s => `${t.name}/${s.id} → ${s.movedFinal ?? `${s.movedTo ?? '?'} (chain broken)`}${s.moveReason ? ` — ${s.moveReason}` : ''}`).join('; ')}`,
       )
     }
-    const shelved = t.steps.filter(s => s.backlog)
+    const shelved = t.steps.filter(s => s.backlog && !movedAway(s))
     if (shelved.length) {
       lines.push(`    backlog (set aside, not to work on unless asked): ${shelved.map(s => `${t.name}/${s.id}`).join(', ')}`)
     }
@@ -1781,7 +1791,7 @@ export function trackMarkdown(track: RoadmapTrack, now: number, offsetMin: numbe
   const { done, total } = progress(track)
   const lines = [`## ${track.title} — ${total ? Math.round((done / total) * 100) : 0}% (${done}/${total})`, ...(track.hold ? ['', `On hold — resume when: ${track.hold}`] : []), '']
   for (const p of track.phases) {
-    const own = track.steps.filter(s => p.stepIds.includes(s.id))
+    const own = track.steps.filter(s => p.stepIds.includes(s.id) && !movedAway(s))
     const own2 = own.filter(s => !s.backlog)
     if (own2.length === 0) continue
     lines.push(`### ${p.name} (${own2.filter(s => s.status === 'done').length}/${own2.length})`)
@@ -1816,7 +1826,7 @@ export function trackMarkdown(track: RoadmapTrack, now: number, offsetMin: numbe
     }
     lines.push('')
   }
-  const shelved = track.steps.filter(s => s.backlog).sort(byPriority)
+  const shelved = track.steps.filter(s => s.backlog && !movedAway(s)).sort(byPriority)
   if (shelved.length) {
     lines.push(`### Backlog (${shelved.length})`)
     for (const s of shelved) {
@@ -1837,7 +1847,7 @@ export function viewMarkdown(board: RoadmapBoard, view: string, now: number, off
   }
   if (view === 'backlog') {
     const whole = board.tracks.filter(t => t.backlog && !t.hold && !t.archived)
-    const steps = board.tracks.filter(t => !t.archived).flatMap(t => t.steps.filter(s => s.backlog).map(s => ({ t, s })))
+    const steps = board.tracks.filter(t => !t.archived).flatMap(t => t.steps.filter(s => s.backlog && !movedAway(s)).map(s => ({ t, s })))
     const parts = [
       ...(steps.length
         ? [['## Steps set aside', '', ...steps.map(({ t, s }) => `- ${s.priority ? `**${s.priority}** ` : ''}${t.name}/${s.id} ${s.title}`)].join('\n')]

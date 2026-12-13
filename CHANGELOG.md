@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **A step moved for good leaves its old track.** Once you confirm a move, the step shows only where it
+  went — not in its old track, the Backlog tab, Chains, the summary sessions read or `roadmap status`. A track
+  left with only done or skipped steps looks done. A proposed move still shows; a rejected one comes back; the
+  old ref still answers where it went, and what waited on it waits on that step.
+
 ## [0.9.0] — 2026-12-05
 
 ### Added

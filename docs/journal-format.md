@@ -55,6 +55,9 @@ Any tool may read it, and append to it under the same rules, so other agents and
   step (a `done`, an agent's end) is ignored. A `moved` without `movedTo` is ignored. Writers check a move
   when it is proposed and again when the person confirms it (the target must still exist and must not lead
   back through confirmed moves); a proposal that no longer stands is shown with why, and cannot be confirmed.
+  Once confirmed, with its chain ending at a step that exists, a moved step is shown only where it went: the
+  pane (Tracks, Backlog, Chains), the summary sessions read and Markdown leave it out of its old track. Its
+  ref still answers (`roadmap step` says where it went); a broken chain stays in view.
   The journal takes no locks, so two confirmations written at once can still close a loop; such a move
   ends nowhere (its dependents stay blocked) and readers show it to the person, who undoes one.
 - Plan steps may carry `why`, `scope` and `doneWhen` (the step's brief); a plan whose `blockedBy`

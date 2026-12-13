@@ -164,6 +164,9 @@ started yet, In progress shows the tracks to do. In Full, **View** shows the ope
   sentence shows under its title (in Focus the track is one line with it). Its steps keep their states, and
   agents do not take them, as with the backlog; **▶ Resume** brings it back. An agent may propose a hold;
   your word stands. On hold and the backlog exclude each other: going to one leaves the other.
+- **Moved for good.** A step whose move you confirmed shows only in the track it went to (that step says it
+  also answers for it): its old track, the Backlog tab, Chains and what sessions read leave it out. A move
+  still proposed shows where it is; rejecting it brings it back; its old ref still says where it went.
 - **Done, Backlog, Abandoned.** A track is **✓ Done** when every step is done, skipped or moved — done
   is done, whatever was decided on the way — and **Close** puts it in the **Done** tab. You can also close
   one as done yourself, open steps and all. **Backlog** is what will be done later (**↺ Restore** brings it

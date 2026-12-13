@@ -1,5 +1,5 @@
 import type { RoadmapBoard, RoadmapPriority, RoadmapReview, RoadmapReviewPolicy, RoadmapStatus, RoadmapStep, RoadmapTrack } from '../types'
-import { orderProjects, setAside, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
+import { orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
 import type { ChainGraph, ChainNode } from './model'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -691,7 +691,7 @@ function header(els: Els, d: PaneData) {
   const heldN = d.board.tracks.filter(t => t.hold && !t.archived).length
   const backlogN =
     d.board.tracks.filter(t => t.backlog && !t.hold && !t.archived).length +
-    d.board.tracks.filter(t => !t.archived).flatMap(t => t.steps).filter(x => x.backlog).length
+    d.board.tracks.filter(t => !t.archived).flatMap(t => t.steps).filter(x => x.backlog && !movedAway(x)).length
   const off = d.board.secondModel?.off === true
   // Two words side by side, the one in force in brackets: Focus | Full, Manual | Priority, List | Days | Chains.
   const choice = <T extends string>(key: string, options: [T, string][], now: T, on: ((v: T) => void) | undefined) =>
@@ -1045,7 +1045,7 @@ function tracksView(els: Els, d: PaneData) {
   const found = d.board.tracks
     .map(t => {
       const whole = matches(`${t.name} ${t.title}`, q)
-      const hits = t.steps.filter(s => matches(`${t.name}/${s.id} ${s.title}`, q)).map(s => s.id)
+      const hits = t.steps.filter(s => !movedAway(s) && matches(`${t.name}/${s.id} ${s.title}`, q)).map(s => s.id)
       return { t, whole, hits }
     })
     .filter(x => x.whole || x.hits.length)
@@ -1072,8 +1072,9 @@ function trackCard(els: Els, d: PaneData, t: RoadmapTrack, only?: Set<string>, s
   const finished = trackDone(t)
   const menuOpen = d.editing === `menu:${t.name}`
   const isOpen = only ? true : d.expanded.includes(t.name) && ((d.fit ?? 0) < 3 || d.focus.split('/')[0] === t.name)
-  const active = t.steps.filter(s => !s.backlog)
-  const shelved = t.steps.filter(s => s.backlog && (!only || only.has(s.id))).sort(byPriority)
+  // A step moved elsewhere for good shows only where it went.
+  const active = t.steps.filter(s => !s.backlog && !movedAway(s))
+  const shelved = t.steps.filter(s => s.backlog && !movedAway(s) && (!only || only.has(s.id))).sort(byPriority)
   const blocked = active.filter(s => s.status === 'blocked').length
   const running = t.steps.filter(s => s.status === 'running').length
   const awaiting = t.steps.filter(s => s.status === 'awaiting').length
@@ -1787,7 +1788,7 @@ function backlogView(els: Els, d: PaneData) {
   const groups = d.board.tracks
     .filter(t => !t.archived)
     .filter(t => !t.hold)
-    .map(t => ({ t, whole: t.backlog, steps: t.steps.filter(s => s.backlog).sort(byPriority), active: t.backlog ? t.steps.filter(s => !s.backlog && (s.status === 'running' || s.status === 'awaiting' || s.status === 'failed' || (s.priority && (s.status === 'todo' || s.status === 'blocked')))).length : 0 }))
+    .map(t => ({ t, whole: t.backlog, steps: t.steps.filter(s => s.backlog && !movedAway(s)).sort(byPriority), active: t.backlog ? t.steps.filter(s => !s.backlog && (s.status === 'running' || s.status === 'awaiting' || s.status === 'failed' || (s.priority && (s.status === 'todo' || s.status === 'blocked')))).length : 0 }))
     .filter(g => g.whole || g.steps.length)
   if (groups.length === 0) {
     return (
@@ -1807,7 +1808,7 @@ function backlogView(els: Els, d: PaneData) {
       </Box>
       {groups.map(g => {
         const open = isOpen(g.t.name)
-        const count = g.whole ? g.t.steps.length : g.steps.length
+        const count = g.whole ? g.t.steps.filter(s => !movedAway(s)).length : g.steps.length
         return (
           <Box key={`bl-${g.t.name}`} flexDirection="column" marginTop={1}>
             <Box flexDirection="row" gap={1}>
