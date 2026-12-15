@@ -1723,12 +1723,16 @@ export function summary(whole: RoadmapBoard, opts: { open?: number; project?: st
     }
   }
   // One backlog for the project, not one per track.
-  const items = backlogItems(board)
+  // Every project at once: each item under its project too, so two projects' backlogs never mix.
+  const several = !here && new Set(board.tracks.map(t => t.project)).size > 1
+  const items = backlogItems(board).map(i =>
+    several ? { ...i, label: `${(whole.projects ?? []).find(p => p.key === i.t.project)?.name ?? 'no project'} · ${i.label}` } : i,
+  )
   if (items.length) {
     lines.push(
-      `- backlog of the project (${items.length}; set aside, not to work on unless asked — when the person asks, take puts an item into a track):`,
+      `- backlog of the ${several ? 'projects' : 'project'} (${items.length}; set aside, not to work on unless asked — when the person asks, take puts an item into a track):`,
     )
-    for (const g of byLabel(items)) {
+    for (const g of byLabel(several ? [...items].sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0)) : items)) {
       lines.push(`    ${g.label}: ${g.items.map(i => `${i.s.priority ? `${i.s.priority} ` : ''}${i.t.name}/${i.s.id}`).join(', ')}`)
     }
   }
