@@ -158,10 +158,30 @@ Any tool may read it, and append to it under the same rules, so other agents and
   writer names one. It does not take the track's default.
 - `triage` is planning, not execution: `priority` is `P0` (most urgent) … `P3`, `null` clears it;
   `backlog: true` sets a step aside (or, with no `id`, a whole track): it keeps its status but leaves
-  progress and the next-work list. `hold: "<when to resume>"` (a whole track, no `id`) puts a track on
+  progress and the next-work list. Readers show the steps set aside, and still to do, as one backlog per
+  project, whatever track they lie in (open, on hold or closed); a track set aside whole keeps its own.
+  `label: "<topic>"` on a step files it under that topic in the backlog (`null` clears it; absent, the
+  track's name stands for it). `hold: "<when to resume>"` (a whole track, no `id`) puts a track on
   hold until that condition: its steps keep their states but leave the open list and next work; `hold: null`
   resumes it. Per field the person's latest word wins; an agent's applies only where the person has said
   nothing.
+
+## Taking a step into a track
+
+`take` takes a step — a backlog item, usually — into another track, with an `add` written in the same
+millisecond that lays it there:
+
+```json
+{"kind":"add","at":0,"session":"s","track":"album","id":"export","title":"Export","origin":"person"}
+{"kind":"take","at":0,"session":"s","track":"store","id":"export","to":"album/export","origin":"person"}
+```
+
+From then on every event about `store/export` — before the take or after it — is read as about
+`album/export`: its status words, notes, reviews, priority and agents go with it, and plans or adds of
+`store` no longer lay it there (a later re-laid plan that still lists it included). A `backlog` or `label`
+given before the take is spent by it. Steps that waited on the old ref wait on the new one. Takes chain
+(`a → b → c` ends at `c`); a take that would lead back to itself is ignored. Writers take into a track that
+exists and is not closed, under the step's own id where the track has room for it, else a new one.
 
 ## Archive
 

@@ -61,7 +61,10 @@ R="node ~/.claude/mods/roadmap/cli/roadmap.mjs"
 - **Not doing a step**: `$R mark <track>/<id> skipped --reason "why"` proposes leaving it out (not
   blocked, not failed — it will not be done); the person confirms the skip.
 - **Priorities and backlog**: `$R mark <track>/<id> --priority P1` or `--backlog true`
-  (`<track>/*` for a whole track). A whole track planned but waiting on purpose may be proposed on hold:
+  (`<track>/*` for a whole track). The backlog is one per project: `roadmap status` lists it once, by label
+  (a topic, else the track an item lies in); `--label topic` files an item. When the person asks for an
+  item to be worked on, `$R take <track>/<id> --to <track>` puts it into that track — one action, nothing
+  to confirm; it keeps its history, and its old ref still leads to it. A whole track planned but waiting on purpose may be proposed on hold:
   `$R mark <track>/* --hold "resume when …"` (one sentence; `--hold none` proposes resuming it).
   These are proposals: the person's own choice always stands. Asked to
   order the tracks, `$R mark --order a,b,c` proposes an order, first first; nothing moves until the person

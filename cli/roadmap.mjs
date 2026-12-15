@@ -14,18 +14,21 @@
 //   roadmap plan <track> <file|->       lay out a track from JSON {title?, phases:[{name, steps:[…]}]}
 //   roadmap add <track> --title "…" [--phase …] [--id …] [--why …] [--scope …] [--done-when …]
 //               [--blocked-by a,b] [--checkpoint] [--review none|any|other-session|cross-model[:adversarial]|JSON]
-//               [--priority P0-P3] [--backlog]
+//               [--priority P0-P3] [--backlog [--label topic]]
 //                                       one step into a track that exists; nothing else in it changes
 //   roadmap edit <ref> [--title …] [--why …] [--scope …] [--done-when …] [--blocked-by a,b|none]
 //               [--review any|other-session|cross-model[:adversarial]|JSON]
 //                                       change one step's title or brief ("" clears a text); --review only
 //                                       raises its policy (lowering is the person's, in the Roadmap pane)
 //   roadmap mark <ref> [status] [--evidence …] [--note …] [--reason …] [--to <ref>] [--priority P0-P3|none] [--backlog true|false]
+//               [--label topic|none]   (a backlog item's label in the project's backlog)
 //               [--hold "resume when …"|none]   (hold: <track>/* only — propose putting the whole track on hold)
 //                                       status: todo running done failed blocked skipped moved; with no
 //                                       status, --evidence / --note only add to the step's history
 //                                       (skipped needs --reason; moved needs --to and --reason: the obligation
 //                                       goes to that step, still to be done there; the person confirms)
+//   roadmap take <ref> --to <track>    take a step (a backlog item) into a track: it becomes a step there,
+//                                       with its history; the old ref still leads to it
 //   roadmap mark --order a,b,c          propose an order of tracks, first first (the person accepts it)
 //   roadmap done <ref> --shipped "…" [--evidence …] [--failed] [--follow-up "title[:P1]"]…
 //   roadmap review <ref> --verdict pass|findings|fail [--evidence …] [--note …] [--follow-up "title[:P1]"]…
@@ -357,6 +360,7 @@ switch (command) {
           review: reviewFlag(flags.review),
           priority: flags.priority,
           backlog: yes(flags.backlog),
+          label: flags.label,
         }),
       `roadmap add ${args[0] ?? ''}`,
     )
@@ -376,6 +380,9 @@ switch (command) {
       `roadmap edit ${args[0] ?? ''}`,
     )
     break
+  case 'take':
+    act(ctx => actions.takeAction(ctx, { step: args[0], to: flags.to }), `roadmap take ${args[0] ?? ''}`)
+    break
   case 'mark':
     act(
       ctx =>
@@ -388,6 +395,7 @@ switch (command) {
           to: flags.to,
           priority: flags.priority,
           backlog: flags.backlog,
+          label: flags.label === true ? undefined : flags.label,
           hold: flags.hold === true ? undefined : flags.hold,
           reopen: yes(flags.reopen),
           order: flags.order,

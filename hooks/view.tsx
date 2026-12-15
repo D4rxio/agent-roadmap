@@ -1,5 +1,5 @@
 import type { RoadmapBoard, RoadmapPriority, RoadmapReview, RoadmapReviewPolicy, RoadmapStatus, RoadmapStep, RoadmapTrack } from '../types'
-import { orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
+import { backlogItems, byLabel, orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
 import type { ChainGraph, ChainNode } from './model'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -110,6 +110,13 @@ export type PaneData = {
   blOpen?: Record<string, boolean>
   onBlOpen?: (track: string, open: boolean) => void
   onBlAll?: (open: Record<string, boolean>) => void
+  /** The label the Backlog tab is narrowed to ('' : every label), and how a pick is kept. */
+  blLabel?: string
+  onBlLabel?: (label: string) => void
+  /** The person takes a step (a backlog item) into a track: it becomes a step there, nothing to confirm. */
+  onTake?: (track: string, id: string, to: string) => void
+  /** The person files a backlog item under a label (null: its track's name again). */
+  onLabel?: (track: string, id: string, label: string | null) => void
   /** Whether Codex was found here (undefined until the look has finished). */
   codexInstalled?: boolean
   /** The person put away the hint that no second model was found. */
@@ -689,9 +696,7 @@ function header(els: Els, d: PaneData) {
   const active = d.board.tracks.filter(t => !setAside(t))
   const going = active.filter(started).length
   const heldN = d.board.tracks.filter(t => t.hold && !t.archived).length
-  const backlogN =
-    d.board.tracks.filter(t => t.backlog && !t.hold && !t.archived).length +
-    d.board.tracks.filter(t => !t.archived).flatMap(t => t.steps).filter(x => x.backlog && !movedAway(x)).length
+  const backlogN = d.board.tracks.filter(t => t.backlog && !t.hold && !t.archived).length + backlogItems(d.board).length
   const off = d.board.secondModel?.off === true
   // Two words side by side, the one in force in brackets: Focus | Full, Manual | Priority, List | Days | Chains.
   const choice = <T extends string>(key: string, options: [T, string][], now: T, on: ((v: T) => void) | undefined) =>
@@ -1074,7 +1079,8 @@ function trackCard(els: Els, d: PaneData, t: RoadmapTrack, only?: Set<string>, s
   const isOpen = only ? true : d.expanded.includes(t.name) && ((d.fit ?? 0) < 3 || d.focus.split('/')[0] === t.name)
   // A step moved elsewhere for good shows only where it went.
   const active = t.steps.filter(s => !s.backlog && !movedAway(s))
-  const shelved = t.steps.filter(s => s.backlog && !movedAway(s) && (!only || only.has(s.id))).sort(byPriority)
+  // A track set aside whole keeps its backlog with it; any other's set-aside steps are in the project's backlog.
+  const shelved = t.backlog ? t.steps.filter(s => s.backlog && !movedAway(s) && (!only || only.has(s.id))).sort(byPriority) : []
   const blocked = active.filter(s => s.status === 'blocked').length
   const running = t.steps.filter(s => s.status === 'running').length
   const awaiting = t.steps.filter(s => s.status === 'awaiting').length
@@ -1237,6 +1243,28 @@ function stepRow(els: Els, d: PaneData, t: RoadmapTrack, s: RoadmapStep) {
       </Box>
     )
   }
+  if (d.editing === `take:${ref}` && d.onTake) return takePicker(els, d, t, s)
+  if (d.editing === `label:${ref}` && Input && d.onLabel) {
+    return (
+      <Box key={`step-${ref}`} flexDirection="row" gap={1}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Input
+            key={`label-${ref}`}
+            placeholder={`Label for ${s.id}: a topic, Enter to save (empty: ${t.name})`}
+            value={s.label ?? ''}
+            autoFocus
+            onSubmit={(value: string) => {
+              if ((value.trim() || null) !== (s.label ?? null)) d.onLabel?.(t.name, s.id, value.trim() || null)
+              d.onStartEdit('')
+            }}
+          />
+        </Box>
+        <Button key={`cancel-label-${ref}`} plain onPress={() => d.onStartEdit('')}>
+          Cancel
+        </Button>
+      </Box>
+    )
+  }
   if (d.editing === `rev:${ref}` && d.onReviewPolicy) return reviewPicker(els, d, t, s)
   const why = d.editing.startsWith('revwhy:') && d.editing.endsWith(`:${ref}`) ? d.editing.split(':') : undefined
   if (why && Input && d.onReviewPolicy) {
@@ -1290,6 +1318,8 @@ function stepRow(els: Els, d: PaneData, t: RoadmapTrack, s: RoadmapStep) {
       {s.priority ? <Text bold color={PRIO_COLOR[s.priority]}>{s.priority}</Text> : null}
       {Line(els, `title-${ref}`, [
         { text: `${s.id}  ${s.title}`, main: true, dim: s.status === 'done' || s.status === 'skipped' || s.status === 'moved' || s.backlog, strike: s.status === 'skipped' },
+        // In the project's backlog, an item filed under a topic still says which track it lies in.
+        ...(s.backlog && s.label && s.label !== t.name ? [{ text: `  · ${t.name}`, dim: true }] : []),
         ...(s.review?.required
           ? [
               s.reviewState === 'satisfied' || (s.reviewState === 'reviewed' && s.status === 'done')
@@ -1323,9 +1353,11 @@ function stepRow(els: Els, d: PaneData, t: RoadmapTrack, s: RoadmapStep) {
           </Text>
         </Box>
       ) : null}
-      {s.backlog ? (
-        Btn(els, d, { key: `shelve-${ref}`, plain: true, onPress: () => d.onBacklog(t.name, s.id, false) }, s.backlog ? "Restore" : "Backlog", <Text><Text color="suggestion">↺ Restore</Text></Text>)
-      ) : null}
+      {s.backlog && !t.backlog && d.onTake && s.status !== 'done' && s.status !== 'skipped'
+        ? Btn(els, d, { key: `take-${ref}`, plain: true, onPress: () => d.onStartEdit(`take:${ref}`) }, '→ Track', <Text><Text color="suggestion">→ Track</Text></Text>)
+        : s.backlog
+          ? Btn(els, d, { key: `shelve-${ref}`, plain: true, onPress: () => d.onBacklog(t.name, s.id, false) }, 'Restore', <Text><Text color="suggestion">↺ Restore</Text></Text>)
+          : null}
       {/* One quiet "⋯" holds the step's actions, so a long track stays light enough to draw. */}
       <Box flexDirection="row" display={d.canDraw && !menuOpen ? 'none' : 'flex'} hover={d.canDraw && !menuOpen ? { display: 'flex' } : undefined}>
         {Btn(
@@ -1429,6 +1461,9 @@ function stepMenu(els: Els, d: PaneData, t: RoadmapTrack, s: RoadmapStep) {
       {open && els.Input ? Btn(els, d, { key: `skipit-${ref}`, plain: true, onPress: () => d.onStartEdit(`skip:${ref}`) }, 'Skip', <Text>Skip</Text>) : null}
       {d.onReviewPolicy ? Btn(els, d, { key: `revpol-${ref}`, plain: true, onPress: () => d.onStartEdit(`rev:${ref}`) }, `⚖ Review: ${policyShort(s.review)}`, <Text>{`⚖ Review: ${policyShort(s.review)}`}</Text>) : null}
       {!s.backlog ? Btn(els, d, { key: `shelve-${ref}`, plain: true, onPress: then(() => d.onBacklog(t.name, s.id, true)) }, 'Backlog', <Text>Backlog</Text>) : null}
+      {s.backlog && !t.backlog && d.onLabel && els.Input
+        ? Btn(els, d, { key: `label-${ref}`, plain: true, onPress: () => d.onStartEdit(`label:${ref}`) }, `🏷 ${s.label ?? 'Label'}`, <Text>{`🏷 ${s.label ?? 'Label'}`}</Text>)
+        : null}
       {s.addedBy ? Btn(els, d, { key: `rename-${ref}`, plain: true, onPress: () => d.onStartEdit(ref) }, 'Rename', <Text>✎ Rename</Text>) : null}
       {s.addedBy ? Btn(els, d, { key: `remove-${ref}`, plain: true, onPress: then(() => d.onRemove(t.name, s.id)) }, 'Remove', <Text>✕ Remove</Text>) : null}
     </Box>
@@ -1779,53 +1814,123 @@ function doneView(els: Els, d: PaneData) {
 }
 
 /**
- * The backlog by track: each group its count, folded until opened. A track set aside whole is one group with
- * its own card (where it is restored); a step meant to be worked on in such a track is pointed out, since the
- * list does not show it.
+ * Where a backlog item can go: its own track first (back out of the backlog), then the project's other open
+ * tracks. One press takes it: it becomes a step there, with its history — no arrow, nothing to confirm.
+ */
+function takePicker(els: Els, d: PaneData, t: RoadmapTrack, s: RoadmapStep) {
+  const { Box, Text } = els
+  const ref = `${t.name}/${s.id}`
+  const open = d.board.tracks.filter(x => !x.archived && !x.backlog && (!t.project || !x.project || x.project === t.project))
+  const targets = [...open.filter(x => x.name === t.name), ...open.filter(x => x.name !== t.name)]
+  return (
+    <Box key={`step-${ref}`} flexDirection="column">
+      <Text dimColor wrap="truncate-end">{`Take ${s.id} ${s.title} into:`}</Text>
+      <Box key={`take-row-${ref}`} flexDirection="row" flexWrap="wrap" columnGap={2} marginLeft={2}>
+        {targets.map(x =>
+          Btn(
+            els,
+            d,
+            { key: `take-${ref}-${x.name}`, plain: true, onPress: () => { d.onTake?.(t.name, s.id, x.name); d.onStartEdit('') } },
+            x.name === t.name ? `↺ ${x.name}` : `→ ${x.name}`,
+            <Text><Text color="suggestion">{x.name === t.name ? `↺ ${x.name}` : `→ ${x.name}`}</Text></Text>,
+          ),
+        )}
+        {targets.length === 0 ? <Text dimColor>No open track to take it into.</Text> : null}
+        {Btn(els, d, { key: `take-cancel-${ref}`, plain: true, onPress: () => d.onStartEdit('') }, 'Cancel', <Text>Cancel</Text>)}
+      </Box>
+    </Box>
+  )
+}
+
+/**
+ * The project's backlog: one list, not one per track. Items by label (a topic, else the track they lie in),
+ * each group folded until opened; a label picked above narrows the list to it. "→ Track" takes an item into a
+ * track. A track set aside whole stays one group of its own, with its card (where it is restored).
  */
 function backlogView(els: Els, d: PaneData) {
   const { Box, Text } = els
-  const groups = d.board.tracks
-    .filter(t => !t.archived)
-    .filter(t => !t.hold)
-    .map(t => ({ t, whole: t.backlog, steps: t.steps.filter(s => s.backlog && !movedAway(s)).sort(byPriority), active: t.backlog ? t.steps.filter(s => !s.backlog && (s.status === 'running' || s.status === 'awaiting' || s.status === 'failed' || (s.priority && (s.status === 'todo' || s.status === 'blocked')))).length : 0 }))
-    .filter(g => g.whole || g.steps.length)
-  if (groups.length === 0) {
+  const groups = byLabel(backlogItems(d.board))
+  const count = groups.reduce((n, g) => n + g.items.length, 0)
+  const wholes = d.board.tracks
+    .filter(t => t.backlog && !t.archived && !t.hold)
+    .map(t => ({ t, active: t.steps.filter(s => !s.backlog && (s.status === 'running' || s.status === 'awaiting' || s.status === 'failed' || (s.priority && (s.status === 'todo' || s.status === 'blocked')))).length }))
+  if (count === 0 && wholes.length === 0) {
     return (
       <Box key="backlog" flexDirection="column">
-        <Text dimColor>The backlog is empty. Hover a step and press "Backlog" to set it aside; "↺ Restore" brings it back.</Text>
+        <Text dimColor>The backlog is empty. Hover a step and press "Backlog" to set it aside; "→ Track" takes it into a track again.</Text>
       </Box>
     )
   }
+  const picked = d.blLabel && groups.some(g => g.label === d.blLabel) ? d.blLabel : ''
   const opened = d.blOpen ?? {}
-  const isOpen = (name: string) => opened[name] === true
+  const keyOf = (label: string) => `#${label}`
+  const shown = picked ? groups.filter(g => g.label === picked) : groups
   return (
     <Box key="backlog" flexDirection="column">
-      <Text dimColor>Set aside for later: not counted in progress, not offered to agents as next work until brought back.</Text>
-      <Box key="bl-all" flexDirection="row" gap={2} marginTop={1}>
-        {Btn(els, d, { key: 'bl-open-all', plain: true, onPress: () => d.onBlAll?.(Object.fromEntries(groups.map(g => [g.t.name, true]))) }, 'Open all', <Text><Text dimColor>Open all</Text></Text>)}
-        {Btn(els, d, { key: 'bl-close-all', plain: true, onPress: () => d.onBlAll?.({}) }, 'Close all', <Text><Text dimColor>Close all</Text></Text>)}
-      </Box>
-      {groups.map(g => {
-        const open = isOpen(g.t.name)
-        const count = g.whole ? g.t.steps.filter(s => !movedAway(s)).length : g.steps.length
+      <Text dimColor>One backlog for the project: set aside for later, not offered to agents until taken into a track.</Text>
+      {groups.length > 1 ? (
+        <Box key="bl-labels" flexDirection="row" flexWrap="wrap" columnGap={2} marginTop={1}>
+          {Btn(els, d, { key: 'bl-label-all', plain: true, onPress: () => d.onBlLabel?.('') }, `All ${count}`, <Text><Text bold={!picked} dimColor={!!picked}>{`All ${count}`}</Text></Text>)}
+          {groups.map(g =>
+            Btn(
+              els,
+              d,
+              { key: `bl-label-${g.label}`, plain: true, onPress: () => d.onBlLabel?.(picked === g.label ? '' : g.label) },
+              `${g.label} ${g.items.length}`,
+              <Text><Text bold={picked === g.label} color={picked === g.label ? 'suggestion' : undefined} dimColor={picked !== g.label}>{`${g.label} ${g.items.length}`}</Text></Text>,
+            ),
+          )}
+        </Box>
+      ) : null}
+      {!picked ? (
+        <Box key="bl-all" flexDirection="row" gap={2} marginTop={1}>
+          {Btn(els, d, { key: 'bl-open-all', plain: true, onPress: () => d.onBlAll?.(Object.fromEntries([...shown.map(g => [keyOf(g.label), true]), ...wholes.map(w => [w.t.name, true])])) }, 'Open all', <Text><Text dimColor>Open all</Text></Text>)}
+          {Btn(els, d, { key: 'bl-close-all', plain: true, onPress: () => d.onBlAll?.({}) }, 'Close all', <Text><Text dimColor>Close all</Text></Text>)}
+        </Box>
+      ) : null}
+      {shown.map(g => {
+        const open = picked !== '' || opened[keyOf(g.label)] === true
+        const f = fitSteps(d, (x: { t: RoadmapTrack; s: RoadmapStep }) => `${x.t.name}/${x.s.id}`, g.items.map(i => ({ ...i, id: `${i.t.name}/${i.s.id}` })))
         return (
-          <Box key={`bl-${g.t.name}`} flexDirection="column" marginTop={1}>
+          <Box key={`bl-${keyOf(g.label)}`} flexDirection="column" marginTop={1}>
             <Box flexDirection="row" gap={1}>
               {Btn(
                 els,
                 d,
-                { key: `bl-toggle-${g.t.name}`, plain: true, onPress: () => d.onBlOpen?.(g.t.name, !open) },
-                `${open ? '▾' : '▸'} ${g.t.title}`,
-                <Text><Text bold>{`${open ? '▾' : '▸'} ${g.t.title}`}</Text></Text>,
+                { key: `bl-toggle-${keyOf(g.label)}`, plain: true, onPress: () => (picked ? d.onBlLabel?.('') : d.onBlOpen?.(keyOf(g.label), !open)) },
+                `${open ? '▾' : '▸'} ${g.label}`,
+                <Text><Text bold>{`${open ? '▾' : '▸'} ${g.label}`}</Text></Text>,
               )}
-              <Text dimColor>{`${count}${g.whole ? ' · whole track set aside' : ''}`}</Text>
-              {g.active ? <Text color="warning">{`· ${g.active} active, hidden from the list`}</Text> : null}
+              <Text dimColor>{`${g.items.length}`}</Text>
             </Box>
-            {open ? (g.whole ? trackCard(els, d, g.t) : g.steps.map(s => stepRow(els, d, g.t, s))) : null}
+            {open ? [...f.shown.map(i => stepRow(els, d, i.t, i.s)), moreLine(els, `more-bl-${keyOf(g.label)}`, f.hidden)] : null}
           </Box>
         )
       })}
+      {!picked && wholes.length ? (
+        <Box key="bl-wholes" flexDirection="column" marginTop={1}>
+          <Text dimColor>Tracks set aside whole:</Text>
+          {wholes.map(({ t, active }) => {
+            const open = opened[t.name] === true
+            return (
+              <Box key={`bl-${t.name}`} flexDirection="column" marginTop={1}>
+                <Box flexDirection="row" gap={1}>
+                  {Btn(
+                    els,
+                    d,
+                    { key: `bl-toggle-${t.name}`, plain: true, onPress: () => d.onBlOpen?.(t.name, !open) },
+                    `${open ? '▾' : '▸'} ${t.title}`,
+                    <Text><Text bold>{`${open ? '▾' : '▸'} ${t.title}`}</Text></Text>,
+                  )}
+                  <Text dimColor>{`${t.steps.filter(s => !movedAway(s)).length} · whole track set aside`}</Text>
+                  {active ? <Text color="warning">{`· ${active} active, hidden from the list`}</Text> : null}
+                </Box>
+                {open ? trackCard(els, d, t) : null}
+              </Box>
+            )
+          })}
+        </Box>
+      ) : null}
     </Box>
   )
 }

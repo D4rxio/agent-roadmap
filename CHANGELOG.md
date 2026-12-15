@@ -5,6 +5,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **One backlog per project, not one per track.** Every step set aside and still to do — in an open track,
+  one on hold, or one already closed — lies in one list for the project, filed under a label: a topic
+  (`triage` `label`, ⋯ → 🏷 Label, `roadmap mark --label`), else the track it lies in. The Backlog tab
+  narrows to a label in one press; `roadmap status` shows the backlog once for the project. A track set
+  aside whole keeps its own steps; done and skipped steps stay where they are.
+
+### Added
+- **Take into a track.** One action — **→ Track** in the pane, the `take` tool, `roadmap take <ref> --to
+  <track>` — makes a backlog item an ordinary step of any open track in the project, with its brief, history,
+  notes, reviews and priority. No move to confirm, no arrow; the old ref still leads to it, and what waited on
+  it waits on it there. In the journal: a `take` event beside the `add` that lays the step.
+
 ## [0.9.1] — 2026-12-13
 
 ### Changed

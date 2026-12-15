@@ -173,11 +173,18 @@ started yet, In progress shows the tracks to do. In Full, **View** shows the ope
 - **Moved for good.** A step whose move you confirmed shows only in the track it went to (that step says it
   also answers for it): its old track, the Backlog tab, Chains and what sessions read leave it out. A move
   still proposed shows where it is; rejecting it brings it back; its old ref still says where it went.
+- **One backlog per project.** What is set aside lies in one list for the project, not one per track — from
+  open tracks, tracks on hold and closed ones alike. Each item shows under its label: a topic you give it
+  (**⋯ → 🏷 Label**), else the track it came from; the labels above the list narrow it to one. **→ Track**
+  takes an item into any open track of the project in one press: it becomes an ordinary step there, with its
+  brief, history, notes, reviews and priority — no arrow, nothing to confirm; its old ref still leads to it,
+  and what waited on it waits on it there. **Backlog** on a step puts it back, labelled with its track. A
+  track set aside whole keeps its steps with it, as before; done and skipped steps stay where they are.
 - **Done, Backlog, Abandoned.** A track is **✓ Done** when every step is done, skipped or moved — done
   is done, whatever was decided on the way — and **Close** puts it in the **Done** tab. You can also close
-  one as done yourself, open steps and all. **Backlog** is what will be done later (**↺ Restore** brings it
-  back); it lists each track's set-aside steps as a group with its count, folded until opened (**Open all** /
-  **Close all**), and a track set aside whole as one group that says so — and how many of its steps are
+  one as done yourself, open steps and all. **Backlog** is what will be done later: the project's items by
+  label, each group folded until opened (**Open all** / **Close all**), and a track set aside whole as one
+  group that says so — and how many of its steps are
   still meant to be worked on, since the list does not show them. **Abandon** drops an unfinished track; it shows where it stopped (`closed at 40%`) under
   Abandoned in the Done tab. **↺ Reopen** and **↺ Resume** bring a track back.
 - **A track's actions** wait under **⋯** (shown on hover): Done ✓, Backlog, Abandon, **↑ Up · ↓ Down ·
@@ -276,7 +283,8 @@ verdict: refused.
 | `roadmap add` | add one step to a track that exists, with its brief, dependencies and review policy; nothing else in the track changes |
 | `roadmap edit` | change one step's title or brief (why, scope, done when, what it waits on) without re-laying its track; raise its review policy (only you lower it) |
 | `roadmap step` | read one step's brief before working on it |
-| `roadmap mark` | report a status with evidence (`skipped` needs a reason; `moved` needs a target step and a reason); evidence or a note alone adds to the step's dated history and changes nothing else; propose a priority or backlog (`<track>/*` for a whole track) |
+| `roadmap mark` | report a status with evidence (`skipped` needs a reason; `moved` needs a target step and a reason); evidence or a note alone adds to the step's dated history and changes nothing else; propose a priority or backlog (`<track>/*` for a whole track), or a backlog item's `label` |
+| `roadmap take` | take a step (a backlog item) into a track when the person asks: it becomes a step there, with its history; the old ref still leads to it |
 | `roadmap done` | close a step: what shipped, evidence, follow-ups (filed in the backlog) |
 | `roadmap review` | record a review of a step's work: pass, findings or fail, with evidence and what the reviewer did (mode, fresh, tests run) |
 | `roadmap status` | read this project's open steps (`all` for every project) and who is working on what |

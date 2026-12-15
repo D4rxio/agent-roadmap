@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addAction, checkMove, codexReviewAction, doneAction, editAction, markAction, planAction, reviewAction, statusAction, stepAction } from '../hooks/actions'
+import { addAction, checkMove, codexReviewAction, doneAction, editAction, markAction, planAction, reviewAction, statusAction, stepAction, takeAction } from '../hooks/actions'
 import { inTime, versionAtLeast } from '../hooks/register'
 import { chainSvg, matches, whoseReview } from '../hooks/view'
 
-import { orderProjects, trackDone, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
+import { backlogItems, orderProjects, trackDone, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
 import type { RoadmapEvent } from '../types'
 
 const PANE = {
@@ -537,7 +537,8 @@ test("priority and backlog: the person's word stands over an agent's; backlog le
   const b = fold(shelved, [], 9000)
   expect(b.tracks[0]?.steps.find(x => x.id === '1.1')?.status).toBe('running')
   expect(b.tracks[0] && progress(b.tracks[0]).total).toBe(1)
-  expect(summary(b)).toContain('backlog (set aside, not to work on unless asked): api/1.1')
+  expect(summary(b)).toContain('backlog of the project (1; set aside, not to work on unless asked')
+  expect(summary(b)).toContain('    api: api/1.1')
   expect(summary(b)).not.toContain('◐ api/1.1')
   const restored = fold([...shelved, tri(3000, '1.1', { backlog: false }, 'person')], [], 9000)
   expect(restored.tracks[0]?.steps.find(x => x.id === '1.1')?.backlog).toBe(false)
@@ -596,9 +597,11 @@ test('from the pane: the chip raises priority, ⤓ sets a step aside, the Backlo
   expect(await ui.find({ text: /0\/1/ })).toBeDefined()
   expect(await ui.find({ text: /Backlog 1/ })).toBeDefined()
   await ui.press({ key: 'view-backlog' })
-  await ui.press({ key: 'bl-toggle-api' })
+  await ui.press({ key: 'bl-toggle-#api' })
   expect(await ui.find({ text: /1\.1 {2}Map endpoints/ })).toBeDefined()
-  await ui.press({ key: 'shelve-api/1.1' })
+  // → Track offers its own track first: back out of the backlog.
+  await ui.press({ key: 'take-api/1.1' })
+  await ui.press({ key: 'take-api/1.1-api' })
   expect(await ui.find({ text: /backlog is empty/ })).toBeDefined()
   await ui.press({ key: 'view-tracks' })
   expect(await ui.find({ text: /0\/2/ })).toBeDefined()
@@ -808,7 +811,7 @@ test('roadmap plan refuses a loop; roadmap step reads the brief; roadmap done re
   const status = String((await $.tool.call({ tool: 'mcp__roadmap__step', step: `web/${f1}` })).result)
   expect(status).toContain(`phase: ${FOLLOW_UPS}`)
   expect(status).toContain('priority P1')
-  expect(status).toContain('IN BACKLOG')
+  expect(status).toContain("IN THE PROJECT'S BACKLOG (web)")
 })
 
 test('old loose events are archived into one bundle and deleted; the roadmap reads the same', async ($, on) => {
@@ -3340,7 +3343,7 @@ test('add puts one step into a long track and nothing else changes; edit changes
   expect(relaid?.doneWhen).toBe('smoke green')
   // Without a phase it goes to the last one; without an id one is made; a new phase is made on request.
   const last = addAction(ctx, { track: 'big', title: 'Later', backlog: true })
-  expect(last.text).toMatch(/Added big\/n\w{5} "Later" to phase "Two", in the backlog\./)
+  expect(last.text).toMatch(/Added big\/n\w{5} "Later" to phase "Two", in the project's backlog under big\./)
   expect(addAction(ctx, { track: 'big', title: 'New', phase: 'Three' }).text).toContain('to a new phase "Three"')
   // Refused: a duplicate id, an unknown track, a loop, no review where the track has no default.
   expect(addAction(ctx, { track: 'big', id: '3', title: 'Again' }).text).toContain('big/3 exists already')
@@ -3871,7 +3874,7 @@ test('a confirmed move leaves its old track: shown only where it went; a proposa
   // 2. A move only proposed still shows in the old track, waiting for the person.
   const proposed = fold([...base, move(10, 'old', '2', 'next/1', 'agent')], [], 99)
   expect(summary(proposed)).toContain('old/2')
-  expect(trackMarkdown(proposed.tracks.find(t => t.name === 'old')!, 99, 0)).toContain('Later A')
+  expect(viewMarkdown(proposed, 'backlog', 99, 0)).toContain('old/2 Later A')
   // 5. Rejected: back in the old track.
   const rejected = fold([...base, move(10, 'old', '2', 'next/1', 'agent'), word(12, 'old', '2', 'todo')], [], 99)
   expect(summary(rejected)).toContain('old/2')
@@ -3928,5 +3931,154 @@ test('from the pane: a confirmed move shows only in its new track, in Tracks and
   expect(await ui.find({ text: /in backlog/ })).toBe(undefined)
   await ui.press({ key: 'view-backlog' })
   expect(await ui.find({ text: /backlog is empty/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('one backlog per project: take puts an item into any track, with its history, no arrow; set aside again it comes back labelled', async () => {
+  const off = { required: false }
+  const plan = (track: string, steps: object[], at = 1) =>
+    ({ kind: 'plan', at, session: 's', track, project: '/w', phases: [{ name: 'P', steps: steps.map(x => ({ review: off, ...x })) }] }) as RoadmapEvent
+  const tri = (at: number, track: string, id: string, change: object, origin = 'person') =>
+    ({ kind: 'triage', at, session: origin === 'person' ? 'p' : 'c', track, id, ...change, origin }) as RoadmapEvent
+  const ctx = (events: RoadmapEvent[], now: number) => ({ events, lives: [], now, session: 'c', actor: 'claude' })
+  let events: RoadmapEvent[] = [
+    plan('store', [{ id: 'a', title: 'Export for the platform', why: 'clients ask' }, { id: 'b', title: 'Load tests' }]),
+    plan('album', [{ id: '1', title: 'Ship album' }, { id: '2', title: 'After export', blockedBy: ['store/a'] }], 2),
+    plan('mail', [{ id: '1', title: 'Done mail' }, { id: '2', title: 'Old idea' }], 3),
+    tri(4, 'store', 'a', { backlog: true, priority: 'P1' }),
+    tri(5, 'store', 'b', { backlog: true }),
+    tri(6, 'mail', '2', { backlog: true }),
+    { kind: 'note', at: 7, session: 'c', track: 'store', id: 'a', note: 'asked twice', origin: 'agent' } as RoadmapEvent,
+    { kind: 'step', at: 8, session: 'p', track: 'mail', id: '1', status: 'done', origin: 'person', actor: 'person' } as RoadmapEvent,
+    { kind: 'triage', at: 9, session: 'p', track: 'mail', archived: true, origin: 'person' } as RoadmapEvent,
+  ]
+  // One backlog for the project: the closed track's leftover is in it too, each under its track's name.
+  let b = fold(events, [], 99)
+  expect(backlogItems(b).map(i => `${i.label}:${i.t.name}/${i.s.id}`)).toEqual(['store:store/a', 'store:store/b', 'mail:mail/2'])
+  // roadmap status: the backlog once, under the project, not under each track.
+  const text = summary(b, { project: '/w' })
+  expect(text).toContain('- backlog of the project (3; set aside, not to work on unless asked')
+  expect(text).toContain('    store: P1 store/a, store/b')
+  expect(text).toContain('    mail: mail/2')
+  expect(text).not.toMatch(/^ {4}backlog \(set aside/m)
+  // A label files an item under a topic; the person's word stands over an agent's.
+  events = [...events, tri(10, 'store', 'b', { label: 'quality' }), tri(11, 'store', 'b', { label: 'other' }, 'agent')]
+  b = fold(events, [], 99)
+  expect(b.tracks.find(t => t.name === 'store')!.steps.find(s => s.id === 'b')!.label).toBe('quality')
+  expect(viewMarkdown(b, 'backlog', 99, 0)).toContain('## quality (1)')
+  // Take: one action; it becomes a step of album, keeps its id, brief, note and priority; no arrow, nothing to confirm.
+  const took = takeAction(ctx(events, 20), { step: 'store/a', to: 'album' })
+  expect(took.ok).toBe(true)
+  expect(took.text).toContain('it is album/a now')
+  events = [...events, ...took.emit]
+  b = fold(events, [], 99)
+  const album = b.tracks.find(t => t.name === 'album')!
+  const a = album.steps.find(s => s.id === 'a')!
+  expect(a.status).toBe('todo')
+  expect(a.backlog).toBe(false)
+  expect(a.priority).toBe('P1')
+  expect(a.why).toBe('clients ask')
+  expect(a.note).toBe('asked twice')
+  expect(a.carries).toBe(undefined)
+  expect(b.tracks.find(t => t.name === 'store')!.steps.some(s => s.id === 'a')).toBe(false)
+  expect(backlogItems(b).map(i => `${i.t.name}/${i.s.id}`)).toEqual(['store/b', 'mail/2'])
+  // What waited on it waits on it where it is; the old ref still answers, and a report on it lands there.
+  expect(album.steps.find(s => s.id === '2')!.blockedBy).toEqual(['album/a'])
+  expect(stepAction(ctx(events, 21), { step: 'store/a' }).text).toContain('store/a was taken into album/a')
+  expect(brief(b, 'album', 'a')).toContain('Taken here from: store/a')
+  const marked = markAction(ctx(events, 22), { step: 'store/a', status: 'done' })
+  expect(marked.ok).toBe(true)
+  b = fold([...events, ...marked.emit], [], 99)
+  expect(b.tracks.find(t => t.name === 'album')!.steps.find(s => s.id === '2')!.status).toBe('todo')
+  // A later plan of the old track that still lists it does not bring it back there.
+  events = [...events, plan('store', [{ id: 'a', title: 'Export for the platform' }, { id: 'b', title: 'Load tests' }], 30)]
+  b = fold(events, [], 99)
+  expect(b.tracks.find(t => t.name === 'store')!.steps.map(s => s.id)).toEqual(['b'])
+  // Set aside again: back in the project's backlog, under the track it came out of.
+  events = [...events, tri(40, 'album', 'a', { backlog: true })]
+  b = fold(events, [], 99)
+  expect(backlogItems(b).map(i => `${i.label}:${i.t.name}/${i.s.id}`)).toContain('album:album/a')
+  // Taken into its own track it simply comes back; an agent cannot bring back what the person set aside.
+  expect(takeAction(ctx(events, 50), { step: 'album/a', to: 'album' }).text).toContain('stays in the backlog')
+  const back = takeAction(ctx(events, 50), { step: 'album/a', to: 'album' }, 'person')
+  expect(back.ok).toBe(true)
+  expect(fold([...events, ...back.emit], [], 99).tracks.find(t => t.name === 'album')!.steps.find(s => s.id === 'a')!.backlog).toBe(false)
+  // And back the other way: into store again, under a new id (store/a now leads to album/a), no loop.
+  const again = takeAction(ctx(events, 60), { step: 'album/a', to: 'store' }, 'person')
+  expect(again.ok).toBe(true)
+  const id = (again.emit[0] as { id: string }).id
+  expect(id).not.toBe('a')
+  b = fold([...events, ...again.emit], [], 99)
+  expect(b.tracks.find(t => t.name === 'store')!.steps.find(s => s.id === id)!.note).toBe('asked twice')
+  expect(b.taken?.['store/a']).toBe(`store/${id}`)
+  // Refused: a closed track, an unknown one, a done step.
+  expect(takeAction(ctx(events, 70), { step: 'mail/2', to: 'mail' }).text).toContain('is closed')
+  expect(takeAction(ctx(events, 70), { step: 'mail/2', to: 'nope' }).ok).toBe(false)
+  expect(takeAction(ctx(events, 70), { step: 'mail/1', to: 'album' }).text).toContain('is done')
+  // Unchanged: a skipped step stays where it is; a track set aside whole keeps its steps to itself.
+  const skipped = fold([...events, { kind: 'step', at: 80, session: 'p', track: 'store', id: 'b', status: 'skipped', reason: 'no', origin: 'person', actor: 'person' } as RoadmapEvent], [], 99)
+  expect(skipped.tracks.find(t => t.name === 'store')!.steps.find(s => s.id === 'b')!.status).toBe('skipped')
+  const whole = fold([...events, { kind: 'triage', at: 81, session: 'p', track: 'store', backlog: true, origin: 'person' } as RoadmapEvent], [], 99)
+  expect(backlogItems(whole).some(i => i.t.name === 'store')).toBe(false)
+  expect(summary(whole)).toContain('tracks in backlog (set aside whole')
+})
+
+test('from the pane: the Backlog tab is one list for the project, narrowed by label; → Track takes an item, a label files it', async ($, on) => {
+  const off = { required: false }
+  const events: RoadmapEvent[] = [
+    { ...PLAN, phases: [{ name: 'Discovery', steps: [{ id: '1.1', title: 'Map endpoints', review: off }, { id: '1.2', title: 'Pagination', review: off }] }] } as RoadmapEvent,
+    { kind: 'plan', at: 1001, session: 's1', track: 'more', title: 'API more', phases: [{ name: 'P', steps: [{ id: '1', title: 'Rate limits', review: off }] }] } as RoadmapEvent,
+    { kind: 'triage', at: 1002, session: 'c', track: 'api', id: '1.2', backlog: true, origin: 'agent' } as RoadmapEvent,
+    { kind: 'triage', at: 1003, session: 'c', track: 'more', id: '1', backlog: true, origin: 'agent' } as RoadmapEvent,
+  ]
+  const files = new Map<string, string>(events.map((e, i) => [`/home/t/.claude/roadmap/events/${1000 + i}-o-x.json`, JSON.stringify(e)]))
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-seven' }))
+  on('store.get', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'mode-full' })
+  await ui.press({ key: 'view-backlog' })
+  expect(await ui.find({ text: /Backlog 2/ })).toBeDefined()
+  // A label narrows the list to it, opened.
+  await ui.press({ key: 'bl-label-more' })
+  expect(await ui.find({ text: /1 {2}Rate limits/ })).toBeDefined()
+  expect(await ui.find({ text: /Pagination/ })).toBe(undefined)
+  // ⋯ → 🏷 files it under a topic.
+  await ui.press({ key: 'smenu-more/1' })
+  await ui.press({ key: 'label-more/1' })
+  await ui.input({ key: 'label-more/1', text: 'limits\r' })
+  expect(await ui.find({ key: 'bl-label-limits' })).toBeDefined()
+  // → Track: the other track is offered; one press and it is a step there, out of the backlog.
+  await ui.press({ key: 'bl-label-all' })
+  await ui.press({ key: 'bl-toggle-#limits' })
+  await ui.press({ key: 'take-more/1' })
+  await ui.press({ key: 'take-more/1-api' })
+  expect(await ui.find({ text: /Backlog 1/ })).toBeDefined()
+  expect(await ui.find({ text: /Rate limits/ })).toBe(undefined)
+  const written = [...files].filter(([k]) => k.includes('/events/')).map(([, x]) => JSON.parse(x) as RoadmapEvent)
+  expect(written.some(e => e.kind === 'take' && e.track === 'more' && e.id === '1' && e.to === 'api/1' && e.origin === 'person')).toBe(true)
+  await ui.press({ key: 'view-tracks' })
+  await ui.press({ key: 'fold-api' })
+  expect(await ui.find({ text: /1 {2}Rate limits/ })).toBeDefined()
   await ui.unmount()
 })

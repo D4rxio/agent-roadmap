@@ -27,7 +27,7 @@ import {
   policyShort,
   setAside,
 } from './model'
-import { addAction, checkMove, doneAction, editAction, markAction, planAction, reviewAction, statusAction, stepAction } from './actions'
+import { addAction, checkMove, doneAction, editAction, markAction, planAction, reviewAction, statusAction, stepAction, takeAction } from './actions'
 import type { ActionContext, ActionResult } from './actions'
 import { drawBand, drawChainsPane, drawPaneFit } from './view'
 import type { PaneData } from './view'
@@ -41,6 +41,7 @@ const TOOL_STATUS = 'mcp__roadmap__status'
 const TOOL_STEP = 'mcp__roadmap__step'
 const TOOL_DONE = 'mcp__roadmap__done'
 const TOOL_REVIEW = 'mcp__roadmap__review'
+const TOOL_TAKE = 'mcp__roadmap__take'
 const TOOL_ADD = 'mcp__roadmap__add'
 const TOOL_EDIT = 'mcp__roadmap__edit'
 const EMPTY: RoadmapBoard = { tracks: [], sessions: [], agents: [], projects: [], at: 0 }
@@ -65,6 +66,7 @@ const sort = atom({ plugin: 'roadmap', key: 'sort' } as const, 'manual')
 const shape = atom({ plugin: 'roadmap', key: 'shape' } as const, 'list')
 const liveOpen = atom({ plugin: 'roadmap', key: 'liveOpen' } as const, false)
 const blOpen = atom({ plugin: 'roadmap', key: 'blOpen' } as const, {} as Record<string, boolean>)
+const blLabel = atom({ plugin: 'roadmap', key: 'blLabel' } as const, '')
 const hintDismissed = atom({ plugin: 'roadmap', key: 'hintDismissed' } as const, false)
 
 /** Pane settings newer than a running chat's state contract read as their defaults instead of failing. */
@@ -82,6 +84,7 @@ async function paneSettings($: EngineInterface) {
     shape: await get(() => read($, shape), 'list'),
     liveOpen: await get(() => read($, liveOpen), false),
     blOpen: await get(() => read($, blOpen), {} as Record<string, boolean>),
+    blLabel: await get(() => read($, blLabel), ''),
     hintDismissed: await get(() => read($, hintDismissed), false),
   }
 }
@@ -613,6 +616,7 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
         shape: p.shape === 'days' || p.shape === 'chains' ? p.shape : ('list' as const),
         liveOpen: p.liveOpen === true,
         blOpen: p.blOpen,
+        blLabel: typeof p.blLabel === 'string' ? p.blLabel : '',
         hintDismissed: p.hintDismissed === true,
       }
     })()),
@@ -622,6 +626,9 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
     onLiveOpen: (open: boolean) => void update($, liveOpen, () => open).catch(() => undefined),
     onBlOpen: (track: string, open: boolean) => void update($, blOpen, m => ({ ...m, [track]: open })).catch(() => undefined),
     onBlAll: (open: Record<string, boolean>) => void update($, blOpen, () => open).catch(() => undefined),
+    onBlLabel: (label: string) => void update($, blLabel, () => label).catch(() => undefined),
+    onTake: (track: string, id: string, to: string) => void personTake($, track, id, to),
+    onLabel: (track: string, id: string, label: string | null) => void personTriage($, track, id, { label }),
     codexInstalled: journal.codexChecked ? journal.codexInstalled : undefined,
     onDismissHint: () => void update($, hintDismissed, () => true).catch(() => undefined),
     onSecondModel: (on: boolean) => void personSecondModel($, on),
@@ -721,9 +728,19 @@ async function personReview($: EngineInterface, track: string, id: string, polic
   $.ui.toast(`⚖ ${track}/${id}: review ${policyShort(policy)}`)
 }
 
-async function personTriage($: EngineInterface, track: string, id: string, change: { priority?: RoadmapPriority | null; backlog?: boolean }) {
+async function personTriage($: EngineInterface, track: string, id: string, change: { priority?: RoadmapPriority | null; backlog?: boolean; label?: string | null }) {
   await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track, id, ...change, origin: 'person' })
-  if (change.backlog !== undefined) $.ui.toast(change.backlog ? `→ ${track}/${id} moved to backlog` : `↺ ${track}/${id} restored`)
+  if (change.backlog !== undefined) $.ui.toast(change.backlog ? `→ ${track}/${id} moved to the project's backlog` : `↺ ${track}/${id} restored`)
+  if (change.label !== undefined) $.ui.toast(change.label ? `🏷 ${track}/${id}: ${change.label}` : `🏷 ${track}/${id}: label cleared`)
+}
+
+/** The person takes a step (a backlog item) into a track: one press, nothing to confirm, no arrow. */
+async function personTake($: EngineInterface, track: string, id: string, to: string) {
+  await act($, ctx => {
+    const r = takeAction(ctx, { step: `${track}/${id}`, to }, 'person')
+    if (!r.ok) $.ui.toast(r.text)
+    return r
+  })
 }
 
 /** The person accepts an agent's order of tracks (the list) or rejects it (an empty list). */
@@ -1040,7 +1057,8 @@ export const register: Register = on => {
         'You report; the person closes: done on a checkpoint step, ' +
         'or after failed, becomes "awaiting" the person\'s confirmation in the Roadmap pane. Agent-linked steps ' +
         '("#<track>/<id>" in the Agent description) report themselves. You may also propose `priority` ' +
-        '(P0 most urgent … P3, or "none") or `backlog` (true sets a step aside, false brings it back); the ' +
+        '(P0 most urgent … P3, or "none") or `backlog` (true sets a step aside in the project\'s backlog, false brings ' +
+        'it back) and a backlog item\'s `label` (a topic; "none" shows its track\'s name again); the ' +
         'person\'s own choice of either always stands over yours. `step` "<track>/*" sets them for a whole ' +
         'track; for a whole track you may also propose `hold`: one sentence saying when to resume it (a track ' +
         'planned and wanted but waiting on purpose, e.g. "after the upload ships"; "none" proposes resuming it). ' +
@@ -1058,6 +1076,7 @@ export const register: Register = on => {
           status: { type: 'string', enum: STATUSES.filter(x => x !== 'awaiting') },
           priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3', 'none'] },
           backlog: { type: 'boolean' },
+          label: { type: 'string', description: 'A backlog item\'s label, a topic it is filed under ("none" clears it: its track\'s name shows).' },
           hold: { type: 'string', description: 'With step "<track>/*": put the whole track on hold until this condition (one sentence); "none" resumes it.' },
           reason: { type: 'string', description: 'Required with status "skipped" (why it will not be done) or "moved" (why it moved).' },
           reopen: {
@@ -1084,8 +1103,8 @@ export const register: Register = on => {
         'Add one step to a roadmap track that exists, without re-laying the track: nothing else in it changes. ' +
         'Use it to record a finding, a follow-up or a missing step; plan stays for laying a track out. `phase` is ' +
         'one of the track\'s phases or a new one (absent: its last phase); `id` is generated when absent. The step ' +
-        'needs `review` unless the track has a default. A later plan that leaves it out keeps it. `backlog` sets it ' +
-        'aside for the person to schedule.',
+        'needs `review` unless the track has a default. A later plan that leaves it out keeps it. `backlog` puts it ' +
+        'in the project\'s backlog for the person to schedule, under `label` if given (a topic), else the track\'s name.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1107,6 +1126,7 @@ export const register: Register = on => {
           },
           priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
           backlog: { type: 'boolean' },
+          label: { type: 'string', description: 'With backlog: the topic it is filed under in the project\'s backlog.' },
         },
         required: ['track', 'title'],
       },
@@ -1137,6 +1157,20 @@ export const register: Register = on => {
           },
         },
         required: ['step'],
+      },
+    })
+    await $.tool.register({
+      name: 'take',
+      isDeferred: false,
+      description:
+        'Take a step — an item of the project\'s backlog, usually — into a track, when the person asks: it becomes ' +
+        'an ordinary step of that track, with its brief, history, notes, reviews and priority; nothing to confirm, ' +
+        'no arrow left behind. Into its own track it simply comes back out of the backlog. The old ref still leads ' +
+        'to it, and what waited on it waits on it there. `step` is "<track>/<id>"; `to` is a track that exists.',
+      inputSchema: {
+        type: 'object',
+        properties: { step: { type: 'string' }, to: { type: 'string', description: 'The track it goes into.' } },
+        required: ['step', 'to'],
       },
     })
     await $.tool.register({
@@ -1333,6 +1367,7 @@ export const register: Register = on => {
   on('tool.call', { tool: TOOL_STATUS }, ($, e) => act($, ctx => statusAction(ctx, e as unknown as Record<string, unknown>)))
   on('tool.call', { tool: TOOL_ADD }, ($, e) => act($, ctx => addAction(ctx, e as unknown as Record<string, unknown>)))
   on('tool.call', { tool: TOOL_EDIT }, ($, e) => act($, ctx => editAction(ctx, e as unknown as Record<string, unknown>)))
+  on('tool.call', { tool: TOOL_TAKE }, ($, e) => act($, ctx => takeAction(ctx, e as unknown as Record<string, unknown>)))
   on('tool.call', { tool: TOOL_REVIEW }, ($, e) => act($, ctx => reviewAction(ctx, e as unknown as Record<string, unknown>)))
 
   // Live status: what this session and each of its agents is doing now.

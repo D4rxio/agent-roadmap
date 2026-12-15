@@ -55,6 +55,28 @@ export function parseRef(
   return holders.length === 1 && holders[0] ? { track: holders[0].name, id: clean } : undefined
 }
 
+/**
+ * A step reference as `parseRef` reads it, followed to where the step is now when it was taken into another
+ * track: an old ref keeps working, for agents and the CLI alike.
+ */
+export function resolveRef(
+  board: Pick<RoadmapBoard, 'tracks' | 'taken'>,
+  ref: string,
+  fallbackTrack?: string,
+): { track: string; id: string; from?: string } | undefined {
+  const taken = board.taken ?? {}
+  const clean = ref.trim().replace(/^#/, '')
+  const r = parseRef(clean, board.tracks, fallbackTrack)
+  const candidates = [r ? `${r.track}/${r.id}` : '', clean.includes('/') ? '' : fallbackTrack ? `${fallbackTrack}/${clean}` : ''].filter(Boolean)
+  for (const k of candidates) {
+    const to = taken[k]
+    if (to && !board.tracks.find(t => t.name === k.slice(0, k.indexOf('/')))?.steps.some(s => s.id === k.slice(k.indexOf('/') + 1))) {
+      return { track: to.slice(0, to.indexOf('/')), id: to.slice(to.indexOf('/') + 1), from: k }
+    }
+  }
+  return r
+}
+
 /** The first `#track/id` or `#id` in an agent's description that names a known step. */
 export function refInText(
   text: string,
@@ -74,7 +96,7 @@ export function refInText(
  * the latest plan of a track lays it out, the latest word on a step wins
  * (an explicit mark or an agent's start/end), duplicates change nothing.
  */
-const KIND_ORDER: string[] = ['setting', 'session', 'plan', 'add', 'edit', 'agent', 'agent-end', 'step', 'note', 'triage', 'review']
+const KIND_ORDER: string[] = ['setting', 'session', 'plan', 'add', 'take', 'edit', 'agent', 'agent-end', 'step', 'note', 'triage', 'review']
 const STATUS_ORDER: string[] = ['todo', 'running', 'blocked', 'failed', 'skipped', 'moved', 'done']
 
 /**
@@ -100,10 +122,11 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
   // Time first; events of the same millisecond in a fixed order — by kind (a plan before the work on
   // it, an agent's start before its end), step reports in the order work goes (running before done),
   // then by content — so the board never depends on the order files happened to be read in.
-  const sorted = [...events]
+  const inOrder = [...events]
     .map(e => ({ e, r: KIND_ORDER.indexOf(e.kind) * 10 + (e.kind === 'step' ? STATUS_ORDER.indexOf(e.status) : 0), k: JSON.stringify(e) }))
     .sort((a, b) => a.e.at - b.e.at || a.r - b.r || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
     .map(x => x.e)
+  const { sorted, follow, taken } = takeOver(inOrder)
   const tracks = new Map<string, RoadmapTrack>()
   const sessions = new Map<string, RoadmapSession>()
   const agents = new Map<string, RoadmapAgent>()
@@ -333,6 +356,8 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
   }
 
   layOverPersonEdits(tracks, sorted)
+  // A step that waited on one taken elsewhere waits on it where it is now.
+  for (const t of tracks.values()) for (const s of t.steps) s.blockedBy = [...new Set(s.blockedBy.map(follow))]
   applyTriage(tracks, sorted, sessions)
   inferProjects(tracks, sorted, projectAt)
 
@@ -608,10 +633,67 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
     agents: [...agents.values()].sort((a, b) => b.startedAt - a.startedAt),
     projects: projectsOf([...tracks.values()], [...sessions.values()]),
     secondModel: lastSecond ? { off: lastSecond.secondModel === false, at: lastSecond.at } : undefined,
+    taken: Object.keys(taken).length ? taken : undefined,
     projectOrder: [...sorted].reverse().find((e): e is Extract<RoadmapEvent, { kind: 'setting' }> => e.kind === 'setting' && e.origin === 'person' && Array.isArray(e.projectOrder))?.projectOrder,
     proposedOrder: proposedOrder(sorted, tracks, sessions),
     at: now,
   }
+}
+
+/**
+ * Steps taken into another track (`take`): every event about an old ref is read as about where the step is
+ * now — its history, notes, reviews and priority go with it — and the plans and adds of its old track no
+ * longer lay it there. A backlog flag or label given before the take is spent by it: taking it is the word
+ * to work on it. A take that would lead back to itself is ignored.
+ */
+function takeOver(inOrder: RoadmapEvent[]): { sorted: RoadmapEvent[]; follow: (ref: string) => string; taken: Record<string, string> } {
+  const hops = new Map<string, { to: string; at: number }>()
+  const walk = (k: string): { key: string; at: number } => {
+    const seen = new Set<string>()
+    let at = -Infinity
+    while (hops.has(k) && !seen.has(k)) {
+      seen.add(k)
+      const h = hops.get(k)!
+      at = Math.max(at, h.at)
+      k = h.to
+    }
+    return { key: k, at }
+  }
+  for (const e of inOrder) {
+    if (e.kind !== 'take' || typeof e.to !== 'string') continue
+    const from = `${e.track}/${e.id}`
+    const to = e.to.replace(/^#/, '')
+    if (!to.includes('/') || to === from || hops.has(from) || walk(to).key === from) continue
+    hops.set(from, { to, at: e.at })
+  }
+  const follow = (ref: string) => (hops.has(ref) ? walk(ref).key : ref)
+  if (!hops.size) return { sorted: inOrder, follow, taken: {} }
+  const sorted = inOrder.flatMap((e): RoadmapEvent[] => {
+    if (e.kind === 'plan') {
+      if (!e.phases.some(p => p.steps.some(x => hops.has(`${e.track}/${x.id}`)))) return [e]
+      return [{ ...e, phases: e.phases.map(p => ({ ...p, steps: p.steps.filter(x => !hops.has(`${e.track}/${x.id}`)) })) }]
+    }
+    if (e.kind === 'agent') {
+      if (!e.track || !e.step || !hops.has(`${e.track}/${e.step}`)) return [e]
+      const w = walk(`${e.track}/${e.step}`).key
+      return [{ ...e, track: w.slice(0, w.indexOf('/')), step: w.slice(w.indexOf('/') + 1) }]
+    }
+    if (e.kind === 'step' && e.movedTo) {
+      const target = e.movedTo.includes('/') ? e.movedTo.replace(/^#/, '') : `${e.track}/${e.movedTo}`
+      if (hops.has(target)) e = { ...e, movedTo: follow(target) }
+    }
+    if (e.kind !== 'step' && e.kind !== 'note' && e.kind !== 'review' && e.kind !== 'edit' && e.kind !== 'triage' && e.kind !== 'add') return [e]
+    if (e.id === undefined || !hops.has(`${e.track}/${e.id}`)) return [e]
+    if (e.kind === 'add') return []
+    const w = walk(`${e.track}/${e.id}`)
+    const moved = { ...e, track: w.key.slice(0, w.key.indexOf('/')), id: w.key.slice(w.key.indexOf('/') + 1) } as RoadmapEvent
+    if (moved.kind === 'triage' && moved.at <= w.at) {
+      const { backlog: _b, label: _l, ...rest } = moved
+      return [rest as RoadmapEvent]
+    }
+    return [moved]
+  })
+  return { sorted, follow, taken: Object.fromEntries([...hops.keys()].map(k => [k, walk(k).key])) }
 }
 
 /**
@@ -876,6 +958,7 @@ function applyTriage(
   type Said = { at: number; person: boolean; by: string }
   const prio = new Map<string, Said & { value: RoadmapPriority | null }>()
   const back = new Map<string, Said & { value: boolean }>()
+  const label = new Map<string, Said & { value: string | null }>()
   const hold = new Map<string, Said & { value: string | null }>()
   const archived = new Map<string, boolean>()
   const declared = new Map<string, boolean>()
@@ -892,6 +975,9 @@ function applyTriage(
     }
     if (e.backlog !== undefined && wins(back.get(k), { at: e.at, person, by })) {
       back.set(k, { at: e.at, person, by, value: e.backlog })
+    }
+    if (e.label !== undefined && e.id !== undefined && wins(label.get(k), { at: e.at, person, by })) {
+      label.set(k, { at: e.at, person, by, value: typeof e.label === 'string' && e.label.trim() ? e.label.trim() : null })
     }
     if (e.hold !== undefined && e.id === undefined && wins(hold.get(k), { at: e.at, person, by })) {
       hold.set(k, { at: e.at, person, by, value: typeof e.hold === 'string' && e.hold.trim() ? e.hold.trim() : null })
@@ -932,6 +1018,7 @@ function applyTriage(
       const b = back.get(k)
       s.priority = p?.value ?? undefined
       s.backlog = b?.value === true
+      s.label = label.get(k)?.value ?? undefined
       const last = [p, b].filter((x): x is NonNullable<typeof x> => !!x).sort((x, y) => y.at - x.at)[0]
       s.triagedBy = last?.by
     }
@@ -1454,7 +1541,10 @@ export function brief(board: RoadmapBoard, track: string, id: string, me?: strin
   const lines = [
     `${track}/${id} — ${s.title}`,
     `Track: ${t.title}${t.hold ? ` (TRACK ON HOLD until: ${t.hold} — do not work on it unless asked)` : t.backlog ? ' (track in backlog)' : ''} · phase: ${s.phase}${t.project ? ` · project: ${(board.projects ?? []).find(p => p.key === t.project)?.name ?? projectLabel(t.project)}` : ''}`,
-    `Status: ${s.status}${s.status === 'skipped' ? ` (${s.skipReason ?? 'no reason'})` : ''}${s.status === 'awaiting' && s.proposed === 'skipped' ? ` (a skip is proposed: ${s.skipReason ?? 'no reason'})` : ''}${s.status === 'awaiting' && s.proposed === 'moved' ? ` (a move to ${s.movedTo ?? '?'} is proposed: ${s.moveReason ?? 'no reason'})` : ''}${s.priority ? ` · priority ${s.priority}` : ''}${s.backlog ? ' · IN BACKLOG — do not work on it unless asked' : ''}${s.checkpoint ? ' · checkpoint: the person closes it' : ''}${s.addedBy ? ' · added by the person' : ''}`,
+    `Status: ${s.status}${s.status === 'skipped' ? ` (${s.skipReason ?? 'no reason'})` : ''}${s.status === 'awaiting' && s.proposed === 'skipped' ? ` (a skip is proposed: ${s.skipReason ?? 'no reason'})` : ''}${s.status === 'awaiting' && s.proposed === 'moved' ? ` (a move to ${s.movedTo ?? '?'} is proposed: ${s.moveReason ?? 'no reason'})` : ''}${s.priority ? ` · priority ${s.priority}` : ''}${s.backlog ? ` · IN THE PROJECT'S BACKLOG (${s.label ?? track}) — do not work on it unless asked; when asked, take it into a track` : ''}${s.checkpoint ? ' · checkpoint: the person closes it' : ''}${s.addedBy ? ' · added by the person' : ''}`,
+    Object.entries(board.taken ?? {}).some(([, to]) => to === `${track}/${id}`)
+      ? `Taken here from: ${Object.entries(board.taken ?? {}).filter(([, to]) => to === `${track}/${id}`).map(([from]) => from).join(', ')} (those refs still lead here)`
+      : '',
     s.stale
       ? 'Stale: marked running, but no chat or agent has been on it for hours — probably abandoned. Take it over (mark it running) or ask the person.'
       : '',
@@ -1543,6 +1633,29 @@ export function movedAway(s: Pick<RoadmapStep, 'status' | 'movedFinal'>): boolea
   return s.status === 'moved' && !!s.movedFinal
 }
 
+/** One item of a project's backlog: a step set aside, whichever track it lies in, and the label it shows under. */
+export type BacklogItem = { t: RoadmapTrack; s: RoadmapStep; label: string }
+
+/**
+ * The backlog of the board's project: one list, not one per track. Every step set aside and still to do — in
+ * an open track, one on hold, or one already closed — most important first; a track set aside whole keeps its steps to itself.
+ * An item shows under its label, else the name of the track it lies in.
+ */
+export function backlogItems(board: Pick<RoadmapBoard, 'tracks'>): BacklogItem[] {
+  return board.tracks
+    .filter(t => !t.backlog)
+    // Done or skipped is decided: such a step stays where it is, out of what is left to schedule.
+    .flatMap(t => t.steps.filter(s => s.backlog && !movedAway(s) && s.status !== 'done' && s.status !== 'skipped').map(s => ({ t, s, label: s.label ?? t.name })))
+    .sort((a, b) => byPriority(a.s, b.s))
+}
+
+/** Backlog items by label, labels in the order they first show (most important item first). */
+export function byLabel(items: BacklogItem[]): { label: string; items: BacklogItem[] }[] {
+  const groups = new Map<string, BacklogItem[]>()
+  for (const i of items) groups.set(i.label, [...(groups.get(i.label) ?? []), i])
+  return [...groups].map(([label, list]) => ({ label, items: list }))
+}
+
 export function trackDone(track: RoadmapTrack): boolean {
   if (track.doneByPerson) return true
   const { done, total } = progress(track)
@@ -1608,9 +1721,15 @@ export function summary(whole: RoadmapBoard, opts: { open?: number; project?: st
         `    moved (obligation handed to another step): ${moved.map(s => `${t.name}/${s.id} → ${s.movedFinal ?? `${s.movedTo ?? '?'} (chain broken)`}${s.moveReason ? ` — ${s.moveReason}` : ''}`).join('; ')}`,
       )
     }
-    const shelved = t.steps.filter(s => s.backlog && !movedAway(s))
-    if (shelved.length) {
-      lines.push(`    backlog (set aside, not to work on unless asked): ${shelved.map(s => `${t.name}/${s.id}`).join(', ')}`)
+  }
+  // One backlog for the project, not one per track.
+  const items = backlogItems(board)
+  if (items.length) {
+    lines.push(
+      `- backlog of the project (${items.length}; set aside, not to work on unless asked — when the person asks, take puts an item into a track):`,
+    )
+    for (const g of byLabel(items)) {
+      lines.push(`    ${g.label}: ${g.items.map(i => `${i.s.priority ? `${i.s.priority} ` : ''}${i.t.name}/${i.s.id}`).join(', ')}`)
     }
   }
   const elsewhere = opts.project && opts.project !== '*' ? (whole.projects ?? []).filter(p => p.key !== opts.project && p.tracks > 0) : []
@@ -1826,7 +1945,8 @@ export function trackMarkdown(track: RoadmapTrack, now: number, offsetMin: numbe
     }
     lines.push('')
   }
-  const shelved = track.steps.filter(s => s.backlog && !movedAway(s)).sort(byPriority)
+  // A track set aside whole keeps its backlog; any other's items are in the project's backlog.
+  const shelved = track.backlog ? track.steps.filter(s => s.backlog && !movedAway(s)).sort(byPriority) : []
   if (shelved.length) {
     lines.push(`### Backlog (${shelved.length})`)
     for (const s of shelved) {
@@ -1847,11 +1967,10 @@ export function viewMarkdown(board: RoadmapBoard, view: string, now: number, off
   }
   if (view === 'backlog') {
     const whole = board.tracks.filter(t => t.backlog && !t.hold && !t.archived)
-    const steps = board.tracks.filter(t => !t.archived).flatMap(t => t.steps.filter(s => s.backlog && !movedAway(s)).map(s => ({ t, s })))
     const parts = [
-      ...(steps.length
-        ? [['## Steps set aside', '', ...steps.map(({ t, s }) => `- ${s.priority ? `**${s.priority}** ` : ''}${t.name}/${s.id} ${s.title}`)].join('\n')]
-        : []),
+      ...byLabel(backlogItems(board)).map(g =>
+        [`## ${g.label} (${g.items.length})`, '', ...g.items.map(({ t, s }) => `- ${s.priority ? `**${s.priority}** ` : ''}${t.name}/${s.id} ${s.title}`)].join('\n'),
+      ),
       ...whole.map(t => trackMarkdown(t, now, offsetMin, board)),
     ]
     return parts.join('\n\n') || 'The backlog is empty.'

@@ -23,6 +23,7 @@ import {
   stricter,
   declaredShort,
   parseRef,
+  resolveRef,
   slug,
   summary,
 } from './model.ts'
@@ -284,6 +285,8 @@ export function addAction(ctx: ActionContext, input: Record<string, unknown>): A
     input.priority === undefined || input.priority === 'none' ? undefined : PRIORITIES.includes(input.priority as RoadmapPriority) ? (input.priority as RoadmapPriority) : null
   if (priority === null) return refused('priority is P0, P1, P2 or P3.')
   const backlog = input.backlog === true || input.backlog === 'true' ? true : undefined
+  const label = text(input.label)
+  if (label && !backlog) return refused('A label is for an item of the backlog: pass backlog too, or leave the label out.')
   const phase = text(input.phase) ?? t.phases[t.phases.length - 1]?.name ?? FOLLOW_UPS
   const added: RoadmapEvent = {
     kind: 'add',
@@ -302,13 +305,13 @@ export function addAction(ctx: ActionContext, input: Record<string, unknown>): A
     origin: 'agent',
   }
   const emit: RoadmapEvent[] = [added]
-  if (priority || backlog) emit.push({ kind: 'triage', at: ctx.now + 1, session: ctx.session, track: name, id, priority, backlog, origin: 'agent' })
+  if (priority || backlog) emit.push({ kind: 'triage', at: ctx.now + 1, session: ctx.session, track: name, id, priority, backlog, label, origin: 'agent' })
   const links = checkLinks(ctx, emit, name, id)
   if (links.loop) return refused(`Not added: blocked_by closes a loop, so none of these could ever start: ${links.loop}.`)
   const isNew = !t.phases.some(p => p.name === phase)
   return {
     ok: true,
-    text: `Added ${name}/${id} "${title}" to ${isNew ? 'a new phase' : 'phase'} "${phase}"${backlog ? ', in the backlog' : ''}.${links.note}${hiddenNote(ctx, emit, name, id)}`,
+    text: `Added ${name}/${id} "${title}" to ${isNew ? 'a new phase' : 'phase'} "${phase}"${backlog ? `, in the project's backlog under ${label ?? name}` : ''}.${links.note}${hiddenNote(ctx, emit, name, id)}`,
     emit,
     track: name,
   }
@@ -320,7 +323,7 @@ export function addAction(ctx: ActionContext, input: Record<string, unknown>): A
  */
 export function editAction(ctx: ActionContext, input: Record<string, unknown>): ActionResult {
   const now = fold(ctx.events, [], ctx.now)
-  const ref = parseRef(String(input.step ?? ''), now.tracks, ctx.track)
+  const ref = resolveRef(now, String(input.step ?? ''), ctx.track)
   const step = ref && now.tracks.find(t => t.name === ref.track)?.steps.find(s => s.id === ref.id)
   if (!ref || !step) return unknownStep(ctx, input.step)
   const change = {
@@ -399,8 +402,15 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
   }
   const evidence = text(input.evidence)
   const note = text(input.note)
-  if (!status && priority === undefined && backlog === undefined && hold === undefined && !evidence && !note) {
-    return refused('Give a status, a priority (P0…P3 or none), backlog (true/false), hold (a whole track), or evidence / a note to add to the step\'s history.')
+  // A backlog item's label, a topic; "none" (or empty) gives it back the name of its track.
+  const label =
+    input.label === undefined || input.label === null
+      ? undefined
+      : ['', 'none'].includes(String(input.label).trim().toLowerCase())
+        ? null
+        : String(input.label).trim()
+  if (!status && priority === undefined && backlog === undefined && hold === undefined && label === undefined && !evidence && !note) {
+    return refused('Give a status, a priority (P0…P3 or none), backlog (true/false), a label (a backlog item), hold (a whole track), or evidence / a note to add to the step\'s history.')
   }
   const reason = text(input.reason)
   if (status === 'skipped' && !reason) {
@@ -419,7 +429,7 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
     const where = t?.hold ? `on hold until: ${t.hold}` : t?.backlog ? 'in backlog' : 'active'
     return { ok: true, text: `${name}: priority ${t?.priority ?? 'none'}, ${where}${kept}.`, emit: [ev] }
   }
-  const ref = parseRef(String(input.step ?? ''), now.tracks, ctx.track)
+  const ref = resolveRef(now, String(input.step ?? ''), ctx.track)
   if (!ref || !now.tracks.find(t => t.name === ref.track)?.steps.some(s => s.id === ref.id)) return unknownStep(ctx, input.step)
   const ref2 = `${ref.track}/${ref.id}`
   // Running means "I am working on this step's implementation". On work already reported done and waiting
@@ -450,8 +460,9 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
     if (problem) return refused(`Not moved: ${problem}.`)
   }
   const emit: RoadmapEvent[] = []
-  if (priority !== undefined || backlog !== undefined) {
-    emit.push({ kind: 'triage', at: ctx.now, session: ctx.session, track: ref.track, id: ref.id, priority, backlog, origin: 'agent' })
+  if (label !== undefined && status) return refused('A label goes on its own, not with a status.')
+  if (priority !== undefined || backlog !== undefined || label !== undefined) {
+    emit.push({ kind: 'triage', at: ctx.now, session: ctx.session, track: ref.track, id: ref.id, priority, backlog, label, origin: 'agent' })
   }
   if (hold !== undefined) return refused('`hold` is for a whole track: pass step "<track>/*" with one sentence saying when to resume it.')
   if (!status) {
@@ -461,7 +472,10 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
     const s = after(ctx, emit, ref.track, ref.id)
     const kept = s?.triagedBy === 'you' ? " (the person's own choice stands)" : ''
     const added = evidence || note ? `${ref2}: ${evidence && note ? 'evidence and a note' : evidence ? 'evidence' : 'a note'} added to its history (${s?.history?.length ?? 1} entr${(s?.history?.length ?? 1) === 1 ? 'y' : 'ies'}); status ${s?.status ?? 'todo'} and its review are unchanged.` : ''
-    const triaged = priority !== undefined || backlog !== undefined ? `${ref2}: priority ${s?.priority ?? 'none'}, ${s?.backlog ? 'in backlog' : 'active'}${kept}.` : ''
+    const triaged =
+      priority !== undefined || backlog !== undefined || label !== undefined
+        ? `${ref2}: priority ${s?.priority ?? 'none'}, ${s?.backlog ? `in the project's backlog under ${s.label ?? ref.track}` : 'active'}${kept}.`
+        : ''
     return {
       ok: true,
       text: [added, triaged].filter(Boolean).join('\n') + (backlog === false || priority ? hiddenNote(ctx, emit, ref.track, ref.id) : ''),
@@ -502,6 +516,63 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
   }
 }
 
+/**
+ * Takes a step — a backlog item, usually — into a track: one action, nothing to confirm, no arrow left. Into
+ * its own track it is simply brought back; into another it becomes a step there (`add` + `take`), keeping its
+ * brief, history, notes, reviews and priority. The old ref still leads to it; what waited on it waits on it there.
+ */
+export function takeAction(ctx: ActionContext, input: Record<string, unknown>, origin: 'agent' | 'person' = 'agent'): ActionResult {
+  const now = fold(ctx.events, [], ctx.now)
+  const ref = resolveRef(now, String(input.step ?? ''), ctx.track)
+  const t = ref && now.tracks.find(x => x.name === ref.track)
+  const s = t?.steps.find(x => x.id === ref!.id)
+  if (!ref || !t || !s) return unknownStep(ctx, input.step)
+  const ref2 = `${ref.track}/${ref.id}`
+  const name = slug(String(input.to ?? '').replace(/^#/, '').replace(/\/\*?$/, ''))
+  const into = now.tracks.find(x => x.name === name)
+  if (!name || !into) return refused(`take needs \`to\`: a track that exists (got "${String(input.to ?? '')}").`)
+  if (into.archived) return refused(`${name} is closed; take ${ref2} into an open track.`)
+  if (s.status === 'done' || s.status === 'skipped' || s.status === 'moved') return refused(`${ref2} is ${s.status}: there is nothing left to take into a track.`)
+  if (into.name === t.name) {
+    if (!s.backlog) return refused(`${ref2} is already a step of ${name}, not in the backlog.`)
+    const emit: RoadmapEvent[] = [{ kind: 'triage', at: ctx.now, session: ctx.session, track: t.name, id: s.id, backlog: false, origin }]
+    const back = after(ctx, emit, t.name, s.id)
+    if (back?.backlog) return refused(`${ref2} stays in the backlog: the person set it aside, and only they bring it back.`)
+    return { ok: true, text: `${ref2} "${s.title}" is back in ${name}, out of the backlog.${hiddenNote(ctx, emit, t.name, s.id)}`, emit, track: name, toast: `↺ ${ref2} back in ${name}` }
+  }
+  // Its own id where the track has room for it, else a new one.
+  const used = new Set([...into.steps.map(x => x.id), ...ctx.events.filter(e => e.kind === 'add' && e.track === name).map(e => (e as { id: string }).id)])
+  const free = !used.has(s.id) && !(`${name}/${s.id}` in (now.taken ?? {}))
+  const id = free ? s.id : nextId(into, ctx.events, 'n')
+  const to = `${name}/${id}`
+  const emit: RoadmapEvent[] = [
+    {
+      kind: 'add',
+      at: ctx.now,
+      session: ctx.session,
+      track: name,
+      id,
+      title: s.title,
+      phase: into.phases[into.phases.length - 1]?.name ?? FOLLOW_UPS,
+      checkpoint: s.checkpoint || undefined,
+      blockedBy: s.blockedBy.length ? s.blockedBy : undefined,
+      why: s.why,
+      scope: s.scope,
+      doneWhen: s.doneWhen,
+      review: s.review,
+      origin,
+    },
+    { kind: 'take', at: ctx.now, session: ctx.session, track: t.name, id: s.id, to, origin, actor: origin === 'person' ? 'person' : ctx.actor },
+  ]
+  return {
+    ok: true,
+    text: `Took ${ref2} "${s.title}" into ${name}: it is ${to} now, with its history${s.priority ? ` and priority ${s.priority}` : ''}. ${ref2} still leads there; what waited on it waits on ${to}.${hiddenNote(ctx, emit, name, id)}`,
+    emit,
+    track: name,
+    toast: `→ ${ref2} taken into ${name}`,
+  }
+}
+
 /** The review a follow-up gets unless it names one: any reviewer will do. */
 const FOLLOW_UP_REVIEW: RoadmapReviewPolicy = { required: true, independence: 'any', mode: 'standard' }
 
@@ -534,7 +605,7 @@ function addFollowUps(ctx: ActionContext, emit: RoadmapEvent[], trackName: strin
 
 export function doneAction(ctx: ActionContext, input: Record<string, unknown>): ActionResult {
   const now = fold(ctx.events, [], ctx.now)
-  const ref = parseRef(String(input.step ?? ''), now.tracks, ctx.track)
+  const ref = resolveRef(now, String(input.step ?? ''), ctx.track)
   if (!ref || !now.tracks.find(t => t.name === ref.track)?.steps.some(s => s.id === ref.id)) return unknownStep(ctx, input.step)
   const shipped = text(input.shipped)
   if (!shipped) return refused('Say what shipped: `shipped` is required.')
@@ -570,7 +641,7 @@ export function doneAction(ctx: ActionContext, input: Record<string, unknown>): 
 /** Record a review of a step's work, as the reviewer. Says whether it satisfies the step's policy. */
 export function reviewAction(ctx: ActionContext, input: Record<string, unknown>): ActionResult {
   const now = fold(ctx.events, [], ctx.now)
-  const ref = parseRef(String(input.step ?? ''), now.tracks, ctx.track)
+  const ref = resolveRef(now, String(input.step ?? ''), ctx.track)
   const step = ref && now.tracks.find(t => t.name === ref.track)?.steps.find(s => s.id === ref.id)
   if (!ref || !step) return unknownStep(ctx, input.step)
   if (ctx.channel === 'cli' && family(ctx.actor) === 'claude') {
@@ -657,7 +728,7 @@ export function reviewAction(ctx: ActionContext, input: Record<string, unknown>)
 /** One step's brief. Takes hold of the step only when this chat holds nothing yet. */
 export function stepAction(ctx: ActionContext, input: Record<string, unknown>): ActionResult {
   const board = fold(ctx.events, ctx.lives, ctx.now)
-  const ref = parseRef(String(input.step ?? ''), board.tracks, ctx.track)
+  const ref = resolveRef(board, String(input.step ?? ''), ctx.track)
   const base = ref && brief(board, ref.track, ref.id, ctx.session)
   if (!ref || !base) return unknownStep(ctx, input.step)
   const step = board.tracks.find(t => t.name === ref.track)?.steps.find(s => s.id === ref.id)
@@ -676,6 +747,7 @@ export function stepAction(ctx: ActionContext, input: Record<string, unknown>): 
       )
     }
   }
+  if (ref.from) lines.unshift(`${ref.from} was taken into ${ref.track}/${ref.id}; it is that step now:`)
   const said = lines.join('\n')
   return { ok: true, text: said, emit: [], track: ref.track, focus: ctx.focus ? undefined : `${ref.track}/${ref.id}` }
 }
@@ -785,7 +857,7 @@ export function codexReviewAction(
   const findings = (Array.isArray(result.findings) ? result.findings : []) as { id?: string; severity?: string; path?: string; evidence?: string; fix?: string }[]
   const verdict = result.verdict === 'REVISE' ? 'fail' : findings.length ? 'findings' : 'pass'
   const now = fold(ctx.events, [], ctx.now)
-  const ref = parseRef(String(input.step ?? ''), now.tracks, ctx.track)
+  const ref = resolveRef(now, String(input.step ?? ''), ctx.track)
   const step = ref && now.tracks.find(t => t.name === ref.track)?.steps.find(s => s.id === ref.id)
   if (!ref || !step) return unknownStep(ctx, input.step)
   const r2 = `${ref.track}/${ref.id}`

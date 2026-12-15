@@ -134,6 +134,21 @@ export type RoadmapEvent =
     }
   | { kind: 'agent-end'; at: number; session: string; agentId: string; status: RoadmapStatus }
   /**
+   * A step taken out of where it lies (the backlog, usually) into another track: it becomes the step `to`
+   * (`<track>/<id>`, laid by an `add` written with it), keeping its history, notes, reviews and priority. The
+   * old ref still answers and points there; what waited on it waits on `to`. No arrow, nothing to confirm.
+   */
+  | {
+      kind: 'take'
+      at: number
+      session: string
+      track: string
+      id: string
+      to: string
+      origin?: RoadmapOrigin
+      actor?: string
+    }
+  /**
    * One step added to a track that exists — by the person from the pane, or by an agent (`add`, a
    * follow-up) — with as much of its brief as a plan gives. Laid over every plan, so a re-laid track keeps it.
    */
@@ -192,6 +207,8 @@ export type RoadmapEvent =
       id?: string
       priority?: RoadmapPriority | null
       backlog?: boolean
+      /** One step's label in the project's backlog, a topic (`null` clears it: the track's name shows). */
+      label?: string | null
       /**
        * A whole track put on hold until a condition (one sentence: when to resume), or resumed (null).
        * Planned and wanted, but waiting on purpose; per field, like the backlog flag.
@@ -316,6 +333,8 @@ export type RoadmapStep = {
   priority?: RoadmapPriority
   /** Set aside: kept with its status, left out of the track's progress until restored. */
   backlog: boolean
+  /** Its label in the project's backlog, if one was given; else the track's name stands for it. */
+  label?: string
   /** `you` when the person set the priority or backlog, else the agent session that did. */
   triagedBy?: string
 }
@@ -430,6 +449,8 @@ export type RoadmapBoard = {
   secondModel?: { off: boolean; at: number }
   /** The person's order of projects, by key (absent: none set). */
   projectOrder?: string[]
+  /** Steps taken into another track, by old ref (`<track>/<id>`) → where each is now. */
+  taken?: Record<string, string>
   /** An agent's proposed order of tracks, waiting for the person. */
   proposedOrder?: { tracks: string[]; by: string; at: number }
   at: number
@@ -474,6 +495,8 @@ declare module 'claude-code' {
       liveOpen: boolean
       /** Backlog groups opened by hand, track → open. */
       blOpen: Record<string, boolean>
+      /** The label the Backlog tab is narrowed to ('' : every label). */
+      blLabel: string
       /** The person put away the hint that no second model was found. */
       hintDismissed: boolean
     }
