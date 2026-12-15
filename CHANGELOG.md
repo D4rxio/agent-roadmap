@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-15
+
 ### Changed
 - **One backlog per project, not one per track.** Every step set aside and still to do — in an open track,
   one on hold, or one already closed — lies in one list for the project, filed under a label: a topic
@@ -358,6 +360,7 @@ a daily timeline, priorities and a backlog for steps and whole tracks, the perso
 person-confirmed checkpoints, subagents ticking off their steps, Copy as Markdown, and an append-only
 event journal so parallel sessions never lose each other's updates.
 
+[0.10.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.10.0
 [0.9.1]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.9.1
 [0.9.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.9.0
 [0.8.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.8.0
