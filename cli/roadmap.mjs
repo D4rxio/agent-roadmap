@@ -32,6 +32,10 @@
 //   roadmap mark --order a,b,c          propose an order of tracks, first first (the person accepts it)
 //   roadmap done <ref> --shipped "…" [--evidence …] [--failed] [--follow-up "title[:P1]"]…
 //   roadmap review <ref> --verdict pass|findings|fail [--evidence …] [--note …] [--follow-up "title[:P1]"]…
+//               [--findings <JSON | file.json | ->]
+//                                       [{ "title", "scenario", "likelihood": high|medium|low, "impact",
+//                                       "blocks": done-when|regression|real-use|serious|no }]: a fail needs one
+//                                       that blocks; those that do not go to the backlog by themselves
 //               [--mode standard|adversarial] [--fresh true|false] [--ran-tests true|false]
 //                                       what you did, shown beside the verdict (declared, not checked)
 //   roadmap review <ref> --from-codex <session id | result.json | rollout.jsonl> [--follow-ups]
@@ -289,6 +293,15 @@ function followUps(flags) {
   })
 }
 
+/** `--findings`: a JSON list, given as it is, in a file, or on stdin (`-`). */
+function findingsFlag(raw) {
+  if (raw === undefined) return undefined
+  const v = String(raw).trim()
+  if (!v.startsWith('[') && v !== '-' && !existsSync(v)) fail(`--findings takes a JSON list, a file or -: ${v}`)
+  const list = parse(v.startsWith('[') ? v : readFileSync(v === '-' ? 0 : v, 'utf8'))
+  return Array.isArray(list) ? list : fail('--findings is not a JSON list')
+}
+
 /** `--review`: "none" opts out, an independence (with ":adversarial") requires one, or the JSON a plan takes. */
 function reviewFlag(raw) {
   if (raw === undefined) return undefined
@@ -437,6 +450,7 @@ switch (command) {
           fresh: flags.fresh,
           ran_tests: flags['ran-tests'],
           follow_ups: followUps(flags),
+          findings: findingsFlag(flags.findings),
         }),
       `roadmap review ${args[0] ?? ''}`,
     )

@@ -10,6 +10,7 @@ import type {
   RoadmapStatus,
 } from '../types'
 import {
+  BLOCKING_RULE,
   LIVE_MS,
   STATUSES,
   describeCall,
@@ -1008,6 +1009,7 @@ export const register: Register = on => {
         'carry it over after each round with `node ~/.claude/mods/roadmap/cli/roadmap.mjs review <track>/<id> --from-codex <the round\'s result.json>`, ' +
         'which reads the verdict from Codex\'s own session log and records it as Codex. A fail is recorded at any time, as a round of the ' +
         'step\'s history; a pass only counts for work reported done before it: the implementer reports done (before any push), then the review. ' +
+        'A fail needs a finding that blocks, in `findings`; one with none is refused. ' + BLOCKING_RULE + ' Findings that do not block are filed in the backlog for you. ' +
         'Say what you did with mode, fresh and ran_tests: they are shown beside your verdict (declared, not checked), so a weaker review shows as one.',
       inputSchema: {
         type: 'object',
@@ -1020,9 +1022,28 @@ export const register: Register = on => {
           mode: { type: 'string', enum: ['standard', 'adversarial'], description: 'The kind of review you ran: adversarial = you set out to break it.' },
           fresh: { type: 'boolean', description: 'You came to it fresh, without the implementation\'s context (a fork of the implementing chat is not fresh).' },
           ran_tests: { type: 'boolean', description: 'You ran tests or mutations, not only read the code.' },
+          findings: {
+            type: 'array',
+            description: 'Every finding. A fail needs at least one that blocks; those that do not are filed in the backlog.',
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'What is wrong, in a few words.' },
+                scenario: { type: 'string', description: 'The concrete way to it: what has to happen for it to go wrong.' },
+                likelihood: { type: 'string', enum: ['high', 'medium', 'low'], description: 'How likely that is in real use.' },
+                impact: { type: 'string', description: 'What it costs when it happens.' },
+                blocks: {
+                  type: 'string',
+                  enum: ['done-when', 'regression', 'real-use', 'serious', 'no'],
+                  description: 'On what ground it blocks, or "no". real-use needs a likelihood above low; serious is data loss, money or security.',
+                },
+              },
+              required: ['title', 'scenario', 'likelihood', 'impact', 'blocks'],
+            },
+          },
           follow_ups: {
             type: 'array',
-            description: 'Findings to follow up: each becomes a follow-up step, set aside in the backlog for the person.',
+            description: 'Other work to follow up (findings that do not block are filed by themselves): each becomes a follow-up step, set aside in the backlog for the person.',
             items: {
               type: 'object',
               properties: {

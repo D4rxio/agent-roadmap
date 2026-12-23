@@ -253,6 +253,15 @@ counts such steps. No plan or agent changes a policy you set. A reviewer says wh
 verdict; nothing checks it, so a review that declares less than its policy asks is pointed out, not
 refused. A pass **with findings** shows "fixes not reviewed again" until a new round passes.
 
+**What may block.** A reviewer can always find one more thing. So a `fail` must name at least one finding
+that blocks: the step's done criteria are not met, something that worked is broken, it goes wrong in normal
+use, or it loses data, money or security, even if rarely. Each finding comes with its scenario, likelihood
+and impact; a `fail` with nothing that blocks is refused, and an unlikely finding cannot block as normal
+use. What does not block goes to the backlog by itself, once, and the step passes **with findings**. The
+reviewer judges the likelihood itself; the scenario is there so you can check it. The rule stands in the
+step's brief while it needs a review. A `REVISE` carried over from Codex stays a fail, and Needs you says so when none
+of its findings blocks.
+
 **No second model at hand.** Without Codex (or another model family) a cross-model step could only wait,
 or be lowered one by one. Full's **⚖ 2nd model: on / off** says it once for the whole roadmap — your word
 only, never an agent's. While it is off, a step that asks for a cross-model review takes a review from a

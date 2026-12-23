@@ -1,5 +1,5 @@
 import type { RoadmapBoard, RoadmapPriority, RoadmapReview, RoadmapReviewPolicy, RoadmapStatus, RoadmapStep, RoadmapTrack } from '../types'
-import { backlogItems, byLabel, orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
+import { blocking, nothingBlocks, backlogItems, byLabel, orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
 import type { ChainGraph, ChainNode } from './model'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -232,7 +232,11 @@ function thisChat(els: Els, d: PaneData) {
 function reviewNotes(els: Els, st: RoadmapStep) {
   const { Text } = els
   const r = st.passedReview
+  const failed = st.reviewState === 'failed' ? [...st.reviews].reverse().find(x => x.verdict === 'fail') : undefined
+  const holds = (failed?.findings ?? []).filter(blocking)
   const notes = [
+    failed && nothingBlocks(failed) ? '⚠ failed, yet none of its findings blocks: yours to decide' : '',
+    holds.length ? `blocks: ${holds.map(f => `${f.title}${f.likelihood ? ` (likelihood ${f.likelihood})` : ''}`).join('; ')}` : '',
     st.lowered ? `review lowered by you: ${loweredText(st)}` : '',
     r && declaredShort(st.review, r) ? `⚠ ${declaredShort(st.review, r)}` : '',
     st.findingsOpen ? `findings${r?.followUps ? `: ${r.followUps} follow-up${r.followUps === 1 ? '' : 's'}` : ''} — fixes not reviewed again` : '',

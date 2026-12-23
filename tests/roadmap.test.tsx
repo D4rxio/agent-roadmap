@@ -3078,7 +3078,7 @@ test('a Codex review carried over from its own session log: dated when Codex fin
   // The same for a review written directly on work still running: a fail is a round, a pass waits for done.
   const running = events.slice(0, 2)
   const direct = { events: running, lives: [], now: Date.parse('2026-10-22T12:00:00Z'), session: 'x9', actor: 'codex', via: 'codex-sandbox', channel: 'cli' as const }
-  const fail = reviewAction(direct, { step: 'api/1', verdict: 'fail', evidence: 'two holes' })
+  const fail = reviewAction(direct, { step: 'api/1', verdict: 'fail', evidence: 'two holes', findings: [{ title: 'Hole', scenario: 'open it twice', likelihood: 'high', impact: 'crash', blocks: 'real-use' }] })
   expect(fail.ok).toBe(true)
   expect(fold([...running, ...fail.emit], [], direct.now).tracks[0]!.steps[0]!.status).toBe('running')
   expect(reviewAction(direct, { step: 'api/1', verdict: 'pass' }).text).toContain('Its implementer reports the work first')
@@ -4080,5 +4080,96 @@ test('from the pane: the Backlog tab is one list for the project, narrowed by la
   await ui.press({ key: 'view-tracks' })
   await ui.press({ key: 'fold-api' })
   expect(await ui.find({ text: /1 {2}Rate limits/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a review fails only on a finding that blocks; the rest pass to the backlog, once; a Codex REVISE is kept and pointed out', async () => {
+  const events = [
+    { kind: 'plan', at: 1, session: 's', track: 'api', review: { required: true, independence: 'cross-model' }, phases: [{ name: 'P', steps: [{ id: '1', title: 'A' }] }] },
+    { kind: 'step', at: 2, session: 'c1', track: 'api', id: '1', status: 'done', actor: 'claude', origin: 'agent' },
+  ] as RoadmapEvent[]
+  const ctx = (evs: RoadmapEvent[], now: number) => ({ events: evs, lives: [], now, session: 'x1', actor: 'codex', via: 'codex-sandbox', channel: 'cli' as const })
+  const lost = { title: 'Lost photo on retry', scenario: 'two retries in a row', likelihood: 'high', impact: 'the photo is gone', blocks: 'real-use' }
+  const rare = { title: 'Clock skew', scenario: 'the clock jumps back mid-upload', likelihood: 'low', impact: 'one extra retry', blocks: 'no' }
+  const say = (verdict: string, findings?: unknown, evs = events, now = 10) => reviewAction(ctx(evs, now), { step: 'api/1', verdict, findings })
+  // The reviewer reads the rule before it reviews.
+  expect(brief(fold(events, [], 9), 'api', '1')).toContain('What blocks: fail only for a finding that')
+  expect(reviewAction(ctx(events, 9), { step: 'api/1', start: true }).text).toContain('What blocks')
+  // A fail with nothing that blocks is refused and says what to do; nothing is written.
+  for (const r of [say('fail'), say('fail', [rare])]) {
+    expect(r.ok).toBe(false)
+    expect(r.text).toContain('the verdict is findings')
+    expect(r.emit).toEqual([])
+  }
+  // Unlikely is not normal use; unlikely but serious may block. A finding without its scenario is none.
+  expect(say('fail', [{ ...rare, blocks: 'real-use' }]).text).toContain('is unlikely')
+  expect(say('fail', [{ ...rare, blocks: 'serious' }]).ok).toBe(true)
+  expect(say('fail', [{ ...lost, scenario: '' }]).text).toContain('a scenario')
+  expect(say('findings', [lost]).text).toContain('makes the verdict fail')
+  expect(say('pass', [rare]).ok).toBe(false)
+  // A fail keeps its findings; the one that does not block is filed, with its scenario as the why.
+  const failed = say('fail', [lost, rare])
+  expect(failed.ok).toBe(true)
+  let evs = [...events, ...failed.emit]
+  let steps = fold(evs, [], 99).tracks[0]!.steps
+  expect(steps[0]!.reviewState).toBe('failed')
+  expect(steps.filter(s => s.backlog).map(s => [s.title, s.priority])).toEqual([['Clock skew', 'P3']])
+  expect(steps.find(s => s.title === 'Clock skew')!.why).toContain('the clock jumps back mid-upload')
+  expect(brief(fold(evs, [], 99), 'api', '1')).toContain('blocks (real-use), likelihood high: Lost photo on retry — two retries in a row → the photo is gone')
+  // Next round: the same small finding passes the step and is not filed twice.
+  const next = say('findings', [rare], [...evs, { ...events[1]!, at: 100 } as RoadmapEvent], 200)
+  expect(next.emit.length).toBe(1)
+  evs = [...evs, { ...events[1]!, at: 100 } as RoadmapEvent, ...next.emit]
+  steps = fold(evs, [], 300).tracks[0]!.steps
+  expect(steps[0]!.reviewState).toBe('reviewed')
+  // Codex's own REVISE is never turned into a pass, also when nothing it found blocks: it says so to the person.
+  const log = (findings: object[]) =>
+    [
+      { timestamp: '2026-10-22T11:30:00Z', type: 'session_meta', payload: { id: '01a3-loop' } },
+      { timestamp: '2026-10-22T11:45:00Z', type: 'event_msg', payload: { type: 'task_complete', last_agent_message: JSON.stringify({ verdict: 'REVISE', summary: 'x', findings, coverage: ['a'], limitations: [] }) } },
+    ].map(x => JSON.stringify(x)).join('\n')
+  const f = (severity: string) => ({ id: 'F1', severity, path: 'a.ts', evidence: 'naming', fix: 'rename' })
+  const at = Date.parse('2026-10-22T12:00:00Z')
+  const small = codexReviewAction(ctx(events, at), { step: 'api/1', rollout: log([f('low')]) })
+  expect(small.emit[0]).toMatchObject({ verdict: 'fail', findings: [{ blocks: 'no' }] })
+  expect(brief(fold([...events, ...small.emit], [], at), 'api', '1')).toContain('none of its findings blocks: the person decides')
+  const big = codexReviewAction(ctx(events, at), { step: 'api/1', rollout: log([f('high')]) })
+  expect(brief(fold([...events, ...big.emit], [], at), 'api', '1')).not.toContain('none of its findings blocks')
+})
+
+test('from the pane: Needs you names what blocks a failed review, or that nothing does', async ($, on) => {
+  const events = [
+    { kind: 'plan', at: 1000, session: 's', track: 'api', title: 'API', review: { required: true, independence: 'any' }, phases: [{ name: 'P', steps: [{ id: '1', title: 'Retry' }, { id: '2', title: 'Clock' }] }] },
+    ...['1', '2'].map(id => ({ kind: 'step', at: 1001, session: 'c1', track: 'api', id, status: 'done', actor: 'claude', origin: 'agent' })),
+    { kind: 'review', at: 1002, session: 'x', track: 'api', id: '1', actor: 'codex', verdict: 'fail', findings: [{ title: 'Lost photo', scenario: 'two retries', likelihood: 'high', impact: 'gone', blocks: 'real-use' }] },
+    { kind: 'review', at: 1002, session: 'x', track: 'api', id: '2', actor: 'codex', verdict: 'fail', findings: [{ title: 'F1: naming', blocks: 'no' }] },
+  ] as RoadmapEvent[]
+  const files = new Map<string, string>(events.map((e, i) => [`/home/t/.claude/roadmap/events/${1000 + i}-o-x.json`, JSON.stringify(e)]))
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-seven' }))
+  on('store.get', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ text: /blocks: Lost photo \(likelihood high\)/ })).toBeDefined()
+  expect(await ui.find({ text: /none of its findings blocks: yours to decide/ })).toBeDefined()
   await ui.unmount()
 })

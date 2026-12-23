@@ -1,4 +1,5 @@
 import type {
+  RoadmapFinding,
   RoadmapReview,
   RoadmapReviewPolicy,
   RoadmapPriority,
@@ -333,6 +334,7 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
           fresh: typeof e.fresh === 'boolean' ? e.fresh : undefined,
           ranTests: typeof e.ranTests === 'boolean' ? e.ranTests : undefined,
           followUps: typeof e.followUps === 'number' && e.followUps > 0 ? e.followUps : undefined,
+          findings: Array.isArray(e.findings) ? e.findings.filter(f => f && typeof f.title === 'string') : undefined,
         },
       ])
     } else if (e.kind === 'agent-end') {
@@ -1100,6 +1102,31 @@ export function policyShort(policy: RoadmapReviewPolicy | undefined): string {
   return `${who}${policy.mode === 'adversarial' ? ', adversarial' : ''}`
 }
 
+/** What may block a step in review, said to every reviewer: in a step's brief, on starting a review, on a refusal. */
+export const BLOCKING_RULE =
+  'What blocks: fail only for a finding that (done-when) leaves the step\'s done criteria unmet, (regression) breaks ' +
+  'what worked before, (real-use) goes wrong in normal use, or (serious) loses data, money or security, even if rare. ' +
+  'Each finding names a concrete scenario that leads to it, its likelihood (high, medium, low) and its impact; "could in theory" ' +
+  'with no path to it does not block. Everything else is verdict findings: the step passes and those go to the backlog. ' +
+  'After the first round, check the fixes and what they broke; a new finding in work already reviewed blocks only if serious.'
+
+/** Whether a finding holds the step back. */
+export function blocking(f: RoadmapFinding): boolean {
+  return f.blocks !== undefined && f.blocks !== 'no'
+}
+
+/** "blocks (real-use), likelihood high: Lost photo on retry — two retries in a row → the photo is gone". */
+export function findingText(f: RoadmapFinding): string {
+  const how = f.blocks === undefined ? '' : blocking(f) ? `blocks${f.blocks === 'yes' ? '' : ` (${f.blocks})`}` : 'does not block'
+  const head = [how, f.likelihood ? `likelihood ${f.likelihood}` : ''].filter(Boolean).join(', ')
+  return `${head ? `${head}: ` : ''}${f.title}${f.scenario ? ` — ${f.scenario}` : ''}${f.impact ? ` → ${f.impact}` : ''}`
+}
+
+/** A failed review whose findings, by its own word, hold nothing back (carried over from Codex, say). */
+export function nothingBlocks(r: Pick<RoadmapReview, 'verdict' | 'findings'>): boolean {
+  return r.verdict === 'fail' && !!r.findings?.length && r.findings.every(f => f.blocks === 'no')
+}
+
 /** What a reviewer says it did — "adversarial · fresh · tests run" — declared, never verified. */
 export function declaredText(r: RoadmapReview): string {
   return [
@@ -1596,8 +1623,9 @@ export function brief(board: RoadmapBoard, track: string, id: string, me?: strin
       const short = declaredShort(s.review, r)
       return `  round ${i + 1}, review by ${r.actor}${r.via === 'declared' ? ' (declared, unverified)' : ''}${r.noSecondModel ? ' (no second model: a fresh chat\'s review)' : ''}: ${r.verdict}${
         s.reportedAt === undefined ? ' (of work not reported done)' : r.at <= s.reportedAt ? ' (of earlier work)' : ''
-      }${said ? ` [${said}]` : ''}${short ? ` ⚠ ${short}` : ''}${r.evidence ? ` — ${r.evidence}` : ''}${r.note ? ` (${r.note})` : ''}`
+      }${said ? ` [${said}]` : ''}${short ? ` ⚠ ${short}` : ''}${r.evidence ? ` — ${r.evidence}` : ''}${r.note ? ` (${r.note})` : ''}${nothingBlocks(r) ? '\n    ⚠ failed, yet none of its findings blocks: the person decides' : ''}${(r.findings ?? []).map(f => `\n    · ${findingText(f)}`).join('')}`
     }),
+    s.review?.required && s.status !== 'done' && s.status !== 'skipped' && s.status !== 'moved' ? `For the reviewer. ${BLOCKING_RULE}` : '',
     s.blockedBy.length ? `Waits on:\n${s.blockedBy.map(r => `  ${ref(r)}`).join('\n')}` : '',
     dependents.length
       ? `Unblocks:${s.unblocks ? ` ${s.unblocks} open step${s.unblocks === 1 ? ' waits' : 's wait'} on it, down the chain` : ''}\n${dependents.map(x => `  ${x}`).join('\n')}`

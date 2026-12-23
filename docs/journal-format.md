@@ -101,6 +101,10 @@ Any tool may read it, and append to it under the same rules, so other agents and
   never satisfies `cross-model`; reviews written before `via` existed still count. The CLI never records a
   review as Claude — Claude reviews through its own tool. This keeps identities from being mixed up by
   accident; it does not prove them, which is why a cross-model pass waits for the person.
+- A `review` may carry `findings`: `{ title, scenario, likelihood: high|medium|low, impact, blocks }`, where
+  `blocks` is the ground it blocks on — `done-when`, `regression`, `real-use`, `serious` — or `no` (`yes` in a
+  review carried over from Codex, which names no ground). Writers refuse a `fail` in which no finding blocks,
+  and `real-use` with a low likelihood; readers take reviews without `findings` as they are.
 - A `review` may say what the reviewer did: `mode` (`standard` | `adversarial`), `fresh` (came without the
   implementation's context) and `ranTests` (ran tests or mutations), and `followUps`, how many follow-up
   steps it filed. They are declarations, shown beside the verdict and never checked; a review that declares

@@ -34,6 +34,20 @@ export type RoadmapPlanStep = {
   review?: RoadmapReviewPolicy
 }
 
+/**
+ * One finding of a review: how it comes about, how likely that is, what it costs, and whether it blocks —
+ * `blocks` says on what ground, or `no`. (`yes`: a review carried over from Codex, which names no ground.)
+ */
+export type RoadmapFinding = {
+  title: string
+  /** The concrete way to it: what has to happen, step by step, for it to go wrong. */
+  scenario?: string
+  likelihood?: 'high' | 'medium' | 'low'
+  /** What it costs when it happens. */
+  impact?: string
+  blocks?: 'done-when' | 'regression' | 'real-use' | 'serious' | 'yes' | 'no'
+}
+
 /** One line of the shared journal: each is its own file, so sessions never overwrite each other. */
 export type RoadmapEvent =
   /**
@@ -89,6 +103,8 @@ export type RoadmapEvent =
       ranTests?: boolean
       /** How many follow-up steps this review filed (its findings set aside for the person). */
       followUps?: number
+      /** Its findings, each with its scenario, likelihood, impact and whether it blocks. */
+      findings?: RoadmapFinding[]
     }
   | {
       kind: 'step'
@@ -387,6 +403,7 @@ export type RoadmapReview = {
   fresh?: boolean
   ranTests?: boolean
   followUps?: number
+  findings?: RoadmapFinding[]
 }
 
 export type RoadmapSession = {

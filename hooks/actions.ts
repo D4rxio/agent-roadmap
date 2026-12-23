@@ -4,8 +4,10 @@
 // step this chat now holds, a toast). The Claude Code tools (register.tsx) and the CLI (cli/roadmap.mjs)
 // are thin layers that read, call one of these and write what it returns, so both behave the same.
 
-import type { RoadmapEvent, RoadmapLive, RoadmapPriority, RoadmapReviewPolicy, RoadmapStatus } from '../types'
+import type { RoadmapEvent, RoadmapFinding, RoadmapLive, RoadmapPriority, RoadmapReviewPolicy, RoadmapStatus } from '../types'
 import {
+  BLOCKING_RULE,
+  blocking,
   forProject,
   workingIn,
   policyOf,
@@ -582,7 +584,7 @@ const FOLLOW_UP_REVIEW: RoadmapReviewPolicy = { required: true, independence: 'a
  * are worked on. Appends the events to `emit` and returns the line that lists them (empty if none).
  */
 function addFollowUps(ctx: ActionContext, emit: RoadmapEvent[], trackName: string, input: unknown): string {
-  const raw = Array.isArray(input) ? (input as { title?: unknown; priority?: unknown; review?: unknown }[]) : []
+  const raw = Array.isArray(input) ? (input as { title?: unknown; priority?: unknown; review?: unknown; why?: unknown }[]) : []
   const added: string[] = []
   let at = ctx.now + 1
   for (const f of raw) {
@@ -596,7 +598,7 @@ function addFollowUps(ctx: ActionContext, emit: RoadmapEvent[], trackName: strin
     // A follow-up is usually small (a test, a note in a doc): it takes any review, not the track's, unless
     // it says otherwise. Raising it later is explicit (edit).
     const review = readPolicy(f.review).policy ?? FOLLOW_UP_REVIEW
-    emit.push({ kind: 'add', at: at++, session: ctx.session, track: trackName, id, title, phase: FOLLOW_UPS, review, origin: 'agent' })
+    emit.push({ kind: 'add', at: at++, session: ctx.session, track: trackName, id, title, phase: FOLLOW_UPS, why: text(f.why), review, origin: 'agent' })
     emit.push({ kind: 'triage', at: at++, session: ctx.session, track: trackName, id, backlog: true, priority, origin: 'agent' })
     added.push(`${trackName}/${id} ${title}`)
   }
@@ -638,8 +640,31 @@ export function doneAction(ctx: ActionContext, input: Record<string, unknown>): 
   }
 }
 
+const GROUNDS = ['done-when', 'regression', 'real-use', 'serious', 'no'] as const
+const LEVELS = ['high', 'medium', 'low'] as const
+
+/** A review's findings as given, checked: each with its scenario, likelihood, impact and whether it blocks. */
+function readFindings(raw: unknown): { findings: RoadmapFinding[]; error?: string } {
+  if (raw === undefined || raw === null) return { findings: [] }
+  if (!Array.isArray(raw)) return { findings: [], error: 'findings is a list' }
+  const findings: RoadmapFinding[] = []
+  for (const [i, x] of raw.entries()) {
+    const f = (x ?? {}) as Record<string, unknown>
+    const [title, scenario, impact] = [text(f.title), text(f.scenario), text(f.impact)]
+    const who = title ? `"${title}"` : `finding ${i + 1}`
+    if (!title || !scenario || !impact) return { findings, error: `${who} needs a title, a scenario (what has to happen for it to go wrong) and an impact` }
+    if (!LEVELS.includes(f.likelihood as 'low')) return { findings, error: `${who} needs a likelihood: high, medium or low` }
+    if (!GROUNDS.includes(f.blocks as 'no')) return { findings, error: `${who} needs blocks: done-when, regression, real-use, serious, or no` }
+    if (f.blocks === 'real-use' && f.likelihood === 'low') {
+      return { findings, error: `${who} is unlikely, so it does not block as real-use: blocks "serious" if it loses data, money or security, else "no"` }
+    }
+    findings.push({ title, scenario, likelihood: f.likelihood as 'low', impact, blocks: f.blocks as 'no' })
+  }
+  return { findings }
+}
+
 /** Record a review of a step's work, as the reviewer. Says whether it satisfies the step's policy. */
-export function reviewAction(ctx: ActionContext, input: Record<string, unknown>): ActionResult {
+export function reviewAction(ctx: ActionContext, input: Record<string, unknown>, carried?: RoadmapFinding[]): ActionResult {
   const now = fold(ctx.events, [], ctx.now)
   const ref = resolveRef(now, String(input.step ?? ''), ctx.track)
   const step = ref && now.tracks.find(t => t.name === ref.track)?.steps.find(s => s.id === ref.id)
@@ -653,7 +678,7 @@ export function reviewAction(ctx: ActionContext, input: Record<string, unknown>)
     const r2 = `${ref.track}/${ref.id}`
     return {
       ok: true,
-      text: `Reviewing ${r2}: the step stays as reported. Read its brief (roadmap step ${r2}), then record your verdict with roadmap review ${r2} --verdict pass|findings|fail --evidence "…".`,
+      text: `Reviewing ${r2}: the step stays as reported. Read its brief (roadmap step ${r2}), then record your verdict with roadmap review ${r2} --verdict pass|findings|fail --evidence "…".\n${BLOCKING_RULE}`,
       emit: [],
       track: ref.track,
       focus: r2,
@@ -674,6 +699,19 @@ export function reviewAction(ctx: ActionContext, input: Record<string, unknown>)
         : `This ${verdict} is from before ${ref.track}/${ref.id} was last reported done, so it reviewed earlier work and cannot count for this one: review the work as reported now. A fail is recorded at any time, as a round of its history.`,
     )
   }
+  // A fail names what blocks; what does not block never holds a step back. A review carried over from another
+  // tool's log is recorded as it was given.
+  const read = carried ? { findings: carried, error: undefined } : readFindings(input.findings)
+  if (read.error) return refused(`Not recorded: ${read.error}.`)
+  const holds = read.findings.some(blocking)
+  if (!carried && verdict === 'fail' && !holds) {
+    return refused(
+      `Not recorded: a fail needs at least one finding that blocks, in \`findings\` ({ title, scenario, likelihood, impact, blocks }). ` +
+        `If none does, the verdict is findings: the step passes and they go to the backlog.\n${BLOCKING_RULE}`,
+    )
+  }
+  if (!carried && verdict !== 'fail' && holds) return refused(`Not recorded: a finding that blocks makes the verdict fail, not ${verdict}.`)
+  if (!carried && verdict === 'pass' && read.findings.length) return refused('Not recorded: a pass has no findings; with findings that do not block the verdict is findings.')
   const ev: Extract<RoadmapEvent, { kind: 'review' }> = {
     kind: 'review',
     at: ctx.now,
@@ -689,11 +727,20 @@ export function reviewAction(ctx: ActionContext, input: Record<string, unknown>)
     mode: input.mode === 'adversarial' || input.mode === 'standard' ? input.mode : undefined,
     fresh: flag(input.fresh),
     ranTests: flag(input.ran_tests ?? input.ranTests),
+    findings: read.findings.length ? read.findings : undefined,
   }
   const ref2 = `${ref.track}/${ref.id}`
   // A reviewer's findings to follow up become follow-up steps, as a worker's do with done.
   const emit: RoadmapEvent[] = [ev]
-  const ups = addFollowUps(ctx, emit, ref.track, input.follow_ups)
+  // So do the findings that do not block, once each: a later round that names one again files nothing.
+  const known = new Set(now.tracks.find(t => t.name === ref.track)!.steps.map(x => x.title.toLowerCase()))
+  const later = carried
+    ? []
+    : read.findings
+        .filter(f => !blocking(f) && !known.has(f.title.toLowerCase()))
+        .map(f => ({ title: f.title, priority: f.likelihood === 'low' ? 'P3' : 'P2', why: `Found in the review of ${ref2}: ${f.scenario} Likelihood: ${f.likelihood}. Impact: ${f.impact}` }))
+  const asked = Array.isArray(input.follow_ups) ? input.follow_ups : []
+  const ups = addFollowUps(ctx, emit, ref.track, [...asked, ...later.filter(f => !asked.some(a => text(a?.title)?.toLowerCase() === f.title.toLowerCase()))])
   const filed = emit.filter(x => x.kind === 'add').length
   if (filed) ev.followUps = filed
   const s = after(ctx, emit, ref.track, ref.id)
@@ -886,6 +933,14 @@ export function codexReviewAction(
       note: `from Codex session ${id}${models.length ? ` (${models.join(', ')})` : ''}${outside ? ', outside claudex-loop: verdict read from its final text' : ''}`,
       follow_ups: follow,
     },
+    findings.map(f => {
+      // claudex-loop rates severity (only low may stand in an approval); text says "blocks" or "not blocking".
+      const said = f.evidence ?? ''
+      const blocks = f.severity
+        ? f.severity === 'low' ? 'no' : 'yes'
+        : /\b(not[ -]blocking|non-?blocking|does not block)\b/i.test(said) ? 'no' : /\bblock(s|ing)\b/i.test(said) ? 'yes' : undefined
+      return { title: `${f.id ? `${f.id}: ` : ''}${said || f.fix || 'finding'}`.slice(0, 300), blocks: verdict === 'fail' ? blocks : 'no' }
+    }),
   )
   return res.ok ? { ...res, text: `${res.text}\nCarried over from Codex session ${id}, finished ${new Date(at).toISOString()}.` } : res
 }

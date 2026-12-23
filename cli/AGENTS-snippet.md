@@ -39,6 +39,13 @@ R="node ~/.claude/mods/roadmap/cli/roadmap.mjs"
   brief, then record the verdict yourself: `$R review <track>/<id> --verdict pass|findings|fail --evidence "what you checked"`,
   with what you did: `--mode adversarial|standard --fresh true|false --ran-tests true|false` (shown beside
   your verdict, so a weaker review shows as one).
+  **What blocks**: `fail` only for a finding that leaves the done criteria unmet (`done-when`), breaks what
+  worked (`regression`), goes wrong in normal use (`real-use`), or loses data, money or security, even if
+  rare (`serious`). Give every finding with `--findings <JSON | file | ->`:
+  `[{"title":"…","scenario":"what has to happen","likelihood":"high|medium|low","impact":"…","blocks":"done-when|regression|real-use|serious|no"}]`.
+  A `fail` in which nothing blocks is refused: use `findings` — the step passes and those go to the backlog
+  by themselves. "Could in theory" with no path to it does not block. After the first round check the fixes and
+  what they broke; a new finding in work already reviewed blocks only if serious.
   **Never `mark … running` to review**: running means you work on the implementation — it would reopen
   the work and drop the report you came to review (the CLI refuses it without `--reopen`). To show you
   are on it, `$R review <track>/<id> --start` (writes nothing). Record **every round**, a `fail` included,

@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **A review fails only on a finding that blocks.** Each finding now carries its scenario, likelihood, impact
+  and whether it blocks (`findings` on the `review` tool, `--findings` in the CLI). A `fail` with nothing that
+  blocks is refused, and an unlikely finding cannot block as normal use. Findings that do not block go to
+  the backlog by themselves, once, and the step passes with findings. The rule stands in a step's brief
+  while it needs a review; Needs you names what blocks, and says when a `REVISE` from Codex blocks on nothing.
+
 ## [0.10.0] — 2026-12-15
 
 ### Changed
