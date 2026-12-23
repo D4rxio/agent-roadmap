@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-23
+
 ### Changed
 - **A review fails only on a finding that blocks.** Each finding now carries its scenario, likelihood, impact
   and whether it blocks (`findings` on the `review` tool, `--findings` in the CLI). A `fail` with nothing that
@@ -367,6 +369,7 @@ a daily timeline, priorities and a backlog for steps and whole tracks, the perso
 person-confirmed checkpoints, subagents ticking off their steps, Copy as Markdown, and an append-only
 event journal so parallel sessions never lose each other's updates.
 
+[0.11.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.11.0
 [0.10.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.10.0
 [0.9.1]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.9.1
 [0.9.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.9.0
