@@ -4173,3 +4173,66 @@ test('from the pane: Needs you names what blocks a failed review, or that nothin
   expect(await ui.find({ text: /none of its findings blocks: yours to decide/ })).toBeDefined()
   await ui.unmount()
 })
+
+test('from the pane: closed steps at the top of a phase fold into one line; a tight pane keeps the open ones', async ($, on) => {
+  const off = { required: false }
+  const done = Array.from({ length: 15 }, (_, i) => `d${i + 1}`)
+  const events = [
+    { kind: 'plan', at: 1000, session: 's', track: 'api', title: 'API', review: off, phases: [
+      { name: 'P', steps: [...done.map(id => ({ id, title: `Closed ${id}.` })), { id: 'o1', title: 'Open one' }, { id: 'd16', title: 'Closed between' }, { id: 'o2', title: 'Open two' }] },
+      { name: 'Q', steps: [{ id: 'q1', title: 'Few closed' }, { id: 'q2', title: 'Open q' }] },
+    ] },
+    ...[...done, 'd16', 'q1'].map(id => ({ kind: 'step', at: 1001, session: 'c1', track: 'api', id, status: 'done', actor: 'person', origin: 'person' })),
+    // A list long enough to make the whole pane tight.
+    { kind: 'plan', at: 1002, session: 's', track: 'big', title: 'Big', review: off, phases: [{ name: 'All', steps: [...Array.from({ length: 300 }, (_, i) => ({ id: `${i + 1}`, title: `Long list step ${i + 1}, with a title that weighs` }))] }] },
+    { kind: 'step', at: 1003, session: 'c1', track: 'big', id: '1', status: 'done', actor: 'person', origin: 'person' },
+    { kind: 'step', at: 1003, session: 'c1', track: 'big', id: '2', status: 'done', actor: 'person', origin: 'person' },
+  ] as RoadmapEvent[]
+  const files = new Map<string, string>(events.map((e, i) => [`/home/t/.claude/roadmap/events/${1000 + i}-o-x.json`, JSON.stringify(e)]))
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-seven' }))
+  on('store.get', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'mode-full' })
+  await ui.press({ key: 'fold-api' })
+  expect(await ui.find({ text: /15 closed/ })).toBeDefined()
+  expect(await ui.find({ text: /Closed d1\./ })).toBe(undefined)
+  for (const text of [/Open one/, /Closed between/, /Open two/, /Few closed/, /Open q/]) expect(await ui.find({ text })).toBeDefined()
+  // Pressed, it shows them, and folds them again.
+  await ui.press({ key: 'closedfold-api::P' })
+  expect(await ui.find({ text: /Closed d1\./ })).toBeDefined()
+  // In a tight pane the open steps stay in sight, and the closed ones give way.
+  await ui.press({ key: 'fold-big' })
+  expect(await ui.find({ text: /Long lists are cut to fit the pane/ })).toBeDefined()
+  expect(await ui.find({ text: /Open one/ })).toBeDefined()
+  expect(await ui.find({ text: /Open two/ })).toBeDefined()
+  expect(await ui.find({ text: /Long list step 1,/ })).toBe(undefined)
+  expect(await ui.find({ text: /Long list step 3,/ })).toBeDefined()
+  await ui.press({ key: 'fold-big' })
+  await ui.press({ key: 'closedfold-api::P' })
+  expect(await ui.find({ text: /Closed d1\./ })).toBe(undefined)
+  // The search still finds a folded step.
+  await ui.input({ key: 'search', text: 'Closed d7', kind: 'change' })
+  expect(await ui.find({ text: /Closed d7\./ })).toBeDefined()
+  await ui.unmount()
+})

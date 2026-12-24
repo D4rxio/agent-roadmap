@@ -55,7 +55,7 @@ export type PaneData = {
   canDraw: boolean
   onView: (view: RoadmapView) => void
   onToggle: (track: string) => void
-  /** Phases opened or closed by hand in this chat, `<track>::<phase>` → open. */
+  /** Phases opened or closed by hand in this chat, `<track>::<phase>` → open; `…::closed`, its closed steps. */
   phaseOpen: Record<string, boolean>
   onTogglePhase: (key: string, open: boolean) => void
   onCopyTrack: (track: string, surface: string) => void
@@ -1184,8 +1184,27 @@ function trackCard(els: Els, d: PaneData, t: RoadmapTrack, only?: Set<string>, s
               )}
               {open
                 ? (() => {
-                    const f = fitSteps(d, (x: RoadmapStep) => `${t.name}/${x.id}`, own)
-                    return [...f.shown.map(s => stepRow(els, d, t, s)), moreLine(els, `more-${pkey}`, f.hidden)]
+                    // Closed steps at the top fold into one line, so the open ones below are in sight.
+                    const lead = only ? [] : closedLead(d, t, own)
+                    const ckey = `${pkey}::closed`
+                    const unfolded = d.phaseOpen[ckey] === true
+                    const f = fitSteps(d, (x: RoadmapStep) => `${t.name}/${x.id}`, unfolded ? own : own.filter(s => !lead.includes(s)))
+                    const failed = lead.filter(s => s.reviewState === 'failed').length
+                    const label = `${unfolded ? '▾' : '▸'} ${lead.length} closed`
+                    const fold = lead.length
+                      ? Btn(
+                          els,
+                          d,
+                          { key: `closedfold-${pkey}`, plain: true, onPress: () => d.onTogglePhase(ckey, !unfolded) },
+                          `${label}${failed ? ` · ${failed} review failed` : ''}`,
+                          <Text>
+                            <Text color="success">✓ </Text>
+                            <Text dimColor>{label}</Text>
+                            {failed ? <Text color="error">{` · ${failed} review failed`}</Text> : null}
+                          </Text>,
+                        )
+                      : null
+                    return [fold, ...f.shown.map(s => stepRow(els, d, t, s)), moreLine(els, `more-${pkey}`, f.hidden)]
                   })()
                 : null}
             </Box>
@@ -1387,16 +1406,28 @@ function stepRow(els: Els, d: PaneData, t: RoadmapTrack, s: RoadmapStep) {
 /** How many steps of one open list each tightness shows. */
 const PER_FIT = [Infinity, 12, 4, 4]
 
+const isClosed = (s: { status?: RoadmapStatus }) => s.status === 'done' || s.status === 'skipped' || s.status === 'moved'
+
+/** Fewer closed steps than this at the top of a phase are not worth folding. */
+const CLOSED_LEAD = 3
+
+/** The closed steps at the top of a phase with work left, all but this chat's own: they fold into one line. */
+function closedLead(d: PaneData, t: RoadmapTrack, list: RoadmapStep[]): RoadmapStep[] {
+  const first = list.findIndex(s => !isClosed(s))
+  const lead = list.slice(0, Math.max(first, 0)).filter(s => `${t.name}/${s.id}` !== d.focus)
+  return lead.length >= CLOSED_LEAD ? lead : []
+}
+
 /**
- * At most as many steps as the pane's tightness allows (this chat's step always among them), and how many
- * were left out.
+ * At most as many steps as the pane's tightness allows, in their order: this chat's step always among
+ * them, open steps before closed ones. And how many were left out.
  */
-function fitSteps<T extends { id: string }>(d: PaneData, ref: (x: T) => string, list: T[]): { shown: T[]; hidden: number } {
+function fitSteps<T extends { id: string; status?: RoadmapStatus }>(d: PaneData, ref: (x: T) => string, list: T[]): { shown: T[]; hidden: number } {
   const cap = PER_FIT[d.fit ?? 0] ?? Infinity
   if (list.length <= cap) return { shown: list, hidden: 0 }
-  const shown = list.slice(0, cap)
-  const mine = list.find(x => ref(x) === d.focus)
-  if (mine && !shown.includes(mine)) shown[shown.length - 1] = mine
+  const rank = (x: T) => (ref(x) === d.focus ? 0 : isClosed(x) ? 2 : 1)
+  const kept = new Set([...list].sort((a, b) => rank(a) - rank(b)).slice(0, cap))
+  const shown = list.filter(x => kept.has(x))
   return { shown, hidden: list.length - shown.length }
 }
 

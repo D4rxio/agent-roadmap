@@ -160,6 +160,7 @@ started yet, In progress shows the tracks to do. In Full, **View** shows the ope
     own items **✎** (rename) and **✕** (remove). A step awaiting a proposed move or skip offers
     **Confirm move → <target>** or **Confirm skip** and **Reject** instead of Done ✓.
   - Click a phase's header to open or close it; phases with work left start open, finished ones closed.
+    Three or more closed steps at its top fold into one line ("15 closed"); click it to see them.
   - A pane too big for the engine to draw is drawn tighter: long lists show their first steps and
     "… N more" (the search finds the rest).
   - Hover a track header for **⋯**: its actions open in a row under the title (see below); a finished

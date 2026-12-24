@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Open steps stay in sight in a long phase.** Three or more closed steps at the top of a phase with work left
+  fold into one line ("15 closed", with how many failed their review); press it to see them. When the pane
+  has to cut a list, open steps are kept before closed ones, instead of the first ones in the list.
+
 ## [0.11.0] — 2026-12-23
 
 ### Changed
