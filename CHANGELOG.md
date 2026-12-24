@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-24
+
 ### Changed
 - **Open steps stay in sight in a long phase.** Three or more closed steps at the top of a phase with work left
   fold into one line ("15 closed", with how many failed their review); press it to see them. When the pane
@@ -374,6 +376,7 @@ a daily timeline, priorities and a backlog for steps and whole tracks, the perso
 person-confirmed checkpoints, subagents ticking off their steps, Copy as Markdown, and an append-only
 event journal so parallel sessions never lose each other's updates.
 
+[0.12.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.12.0
 [0.11.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.11.0
 [0.10.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.10.0
 [0.9.1]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.9.1
