@@ -4347,6 +4347,8 @@ test('from the pane: the person makes this chat coordinator; the notes come with
   // The pane shows the notes to read, once opened.
   expect(await ui.find({ text: /Old chat · / })).toBeDefined()
   expect(await ui.find({ text: /release waits for the owner/ })).toBe(undefined)
+  // In Focus another chat's role is offered only with the notes open.
+  expect(await ui.find({ key: 'coord-take' })).toBe(undefined)
   await ui.press({ key: 'notes-toggle' })
   expect(await ui.find({ text: /release waits for the owner/ })).toBeDefined()
   expect(await ui.find({ text: /two chats open/ })).toBeDefined()
@@ -4363,6 +4365,9 @@ test('from the pane: the person makes this chat coordinator; the notes come with
   expect(await ui.find({ text: /new chat took over/ })).toBeDefined()
   await ui.press({ key: 'coord-drop' })
   expect(await ui.find({ text: /no coordinator · / })).toBeDefined()
+  // Nobody has it: Focus offers it at once, the notes closed.
+  await ui.press({ key: 'notes-toggle' })
+  expect(await ui.find({ key: 'coord-take' })).toBeDefined()
   expect(String((await $.tool.call({ tool: 'mcp__roadmap__notes', entry: 'x' } as never) as any).result)).toContain('Not saved')
   await ui.unmount()
 })

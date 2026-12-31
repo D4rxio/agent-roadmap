@@ -278,7 +278,8 @@ of its findings blocks.
 details. Its notes hold what a new chat needs to take over: a short **state now**, replaced as things change,
 and a dated **journal**, newest first, that is only added to (a correction is a new entry).
 
-- **You give the role.** In Full, in the chat itself: *Make this chat coordinator*. One chat per project; giving it to
+- **You give the role.** At the top of the pane, in the chat itself: *Make this chat coordinator* (once a chat has the role, Focus
+  shows it with the notes open, Full always). One chat per project; giving it to
   a new chat takes it from the old one, and *Remove coordinator* (in the open notes) takes it away. No tool gives it.
 - **Handing over**: open a new chat, press the button, write your next message. The notes go with it. They
   come back by themselves after a compaction. Every other chat of the project is told in one line that they exist.

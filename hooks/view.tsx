@@ -231,8 +231,8 @@ function thisChat(els: Els, d: PaneData) {
 const NOTES_SHOWN = 10
 
 /**
- * The project's coordinator notes, one line that opens to read. Nothing is drawn for a project without
- * any, except in Full, in a chat of that project: there the person can give the role.
+ * The project's coordinator notes, one line that opens to read. A chat of the project offers the role while
+ * nobody has it; once a chat does, Focus offers it only with the notes open, so it is not taken by a slip.
  */
 function notesSection(els: Els, d: PaneData) {
   const { Box, Text } = els
@@ -244,7 +244,7 @@ function notesSection(els: Els, d: PaneData) {
   const okey = `notes::${project}`
   const open = d.phaseOpen[okey] === true
   const give =
-    d.onCoordinator && project === d.here && !mine && (open || d.mode === 'full')
+    d.onCoordinator && project === d.here && !mine && (!n?.holder || open || d.mode === 'full')
       ? Btn(els, d, { key: 'coord-take', plain: true, onPress: () => d.onCoordinator?.(project, true) }, 'Make this chat coordinator', <Text><Text color="suggestion">Make this chat coordinator</Text></Text>)
       : null
   if (!written && !n?.holder) return give ? <Box key="notes" marginBottom={1}>{give}</Box> : null
