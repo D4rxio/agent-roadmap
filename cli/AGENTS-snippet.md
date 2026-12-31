@@ -20,6 +20,8 @@ R="node ~/.claude/mods/roadmap/cli/roadmap.mjs"
 - **Later news about a step** (the PR merged, a fix landed): `$R mark <track>/<id> --evidence "…"` (or
   `--note`) with no status adds it to the step's history, with its date; status and review stay as they
   are. Never report `done` again for that — a new done is new work and needs a new review.
+- **Coordinator notes**: `$R notes` reads how the project stands and its coordinator's journal, newest first
+  (`--skip n` for older entries). Read only: the coordinator chat writes them with its own tool.
 - **For analysis and architecture**: `$R json` gives the whole board; `$R md [track]` gives Markdown;
   `$R mermaid [track] [--out file.md]` gives what waits on what as a Mermaid diagram for a doc or a PR.
   To lay out or re-lay a track, write the plan as JSON and run `$R plan <track> plan.json` — give each

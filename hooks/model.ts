@@ -1,5 +1,6 @@
 import type {
   RoadmapFinding,
+  RoadmapNotes,
   RoadmapReview,
   RoadmapReviewPolicy,
   RoadmapPriority,
@@ -97,7 +98,7 @@ export function refInText(
  * the latest plan of a track lays it out, the latest word on a step wins
  * (an explicit mark or an agent's start/end), duplicates change nothing.
  */
-const KIND_ORDER: string[] = ['setting', 'session', 'plan', 'add', 'take', 'edit', 'agent', 'agent-end', 'step', 'note', 'triage', 'review']
+const KIND_ORDER: string[] = ['setting', 'coordinator', 'journal', 'session', 'plan', 'add', 'take', 'edit', 'agent', 'agent-end', 'step', 'note', 'triage', 'review']
 const STATUS_ORDER: string[] = ['todo', 'running', 'blocked', 'failed', 'skipped', 'moved', 'done']
 
 /**
@@ -637,9 +638,89 @@ export function fold(allEvents: RoadmapEvent[], allLives: RoadmapLive[], now: nu
     secondModel: lastSecond ? { off: lastSecond.secondModel === false, at: lastSecond.at } : undefined,
     taken: Object.keys(taken).length ? taken : undefined,
     projectOrder: [...sorted].reverse().find((e): e is Extract<RoadmapEvent, { kind: 'setting' }> => e.kind === 'setting' && e.origin === 'person' && Array.isArray(e.projectOrder))?.projectOrder,
+    notes: notesOf(sorted, sessions),
     proposedOrder: proposedOrder(sorted, tracks, sessions),
     at: now,
   }
+}
+
+/** Each project's coordinator (the person's word) and notes, from events in time order. */
+function notesOf(sorted: RoadmapEvent[], sessions: Map<string, RoadmapSession>): Record<string, RoadmapNotes> | undefined {
+  const all = new Map<string, RoadmapNotes>()
+  const at = (project: string) => all.get(project) ?? all.set(project, { entries: [] }).get(project)!
+  const name = (id: string) => sessions.get(id)?.title || `chat ${id.slice(0, 8)}`
+  const seen = new Set<string>()
+  for (const e of sorted) {
+    if ((e.kind !== 'coordinator' && e.kind !== 'journal') || !e.project) continue
+    if (e.kind === 'coordinator') {
+      if (e.origin !== 'person') continue
+      at(e.project).holder = typeof e.holder === 'string' && e.holder ? { session: e.holder, title: name(e.holder), at: e.at } : undefined
+      continue
+    }
+    // The same event read twice (a bundle and its loose file) is one entry.
+    const same = JSON.stringify([e.at, e.session, e.project, e.entry, e.state])
+    if (seen.has(same)) continue
+    seen.add(same)
+    if (typeof e.state === 'string' && e.state.trim()) at(e.project).state = { text: e.state, at: e.at, by: name(e.session) }
+    if (typeof e.entry === 'string' && e.entry.trim()) at(e.project).entries.unshift({ at: e.at, by: name(e.session), text: e.entry })
+  }
+  return all.size ? Object.fromEntries(all) : undefined
+}
+
+/** The longest entry, "state now", and share of a new chat's context the coordinator notes may take. */
+export const ENTRY_MAX = 1000
+export const STATE_MAX = 1500
+export const NOTES_CONTEXT_MAX = 6000
+
+/** `2026-10-14 09:05`, in the reader's time. */
+export function stamp(at: number, offsetMin: number): string {
+  return new Date(at + offsetMin * 60_000).toISOString().slice(0, 16).replace('T', ' ')
+}
+
+/**
+ * Notes as text: the state now, then the entries, newest first, as many as fit in `max` characters (one at
+ * least), with how many older ones are left and how to read them.
+ */
+export function notesText(n: RoadmapNotes, opts: { tz: number; max?: number; skip?: number }): string {
+  const skip = opts.skip ?? 0
+  const lines: string[] = []
+  if (n.state && !skip) lines.push(`State now (${stamp(n.state.at, opts.tz)}):\n${n.state.text}`)
+  let size = lines.join('').length
+  let shown = 0
+  for (const e of n.entries.slice(skip)) {
+    const line = `[${stamp(e.at, opts.tz)}] ${e.text}`
+    if (shown && size + line.length > (opts.max ?? Infinity)) break
+    lines.push(line)
+    size += line.length
+    shown++
+  }
+  const older = n.entries.length - skip - shown
+  if (older > 0) lines.push(`… ${older} older ${older === 1 ? 'entry' : 'entries'}: roadmap notes with skip ${skip + shown}.`)
+  return lines.length ? lines.join('\n\n') : skip ? 'No older entries.' : 'No entries yet.'
+}
+
+/**
+ * What a chat is told of its project's coordinator notes: the coordinator gets them (state now and the
+ * latest entries), any other chat one line that they exist.
+ */
+export function notesContext(board: RoadmapBoard, project: string | undefined, me: string, tz: number): string | undefined {
+  const mine = heldNotes(board, project, me)
+  if (mine) {
+    return (
+      `The person made this chat the coordinator of ${projectLabel(mine)}: you alone write its coordinator notes ` +
+      '(roadmap notes: `entry` adds to the journal, `state` replaces "state now"). Keep them current, so a new chat can take over from them.\n\n' +
+      notesText(board.notes![mine]!, { tz, max: NOTES_CONTEXT_MAX })
+    )
+  }
+  const n = project ? board.notes?.[project] : undefined
+  if (!n || (!n.state && !n.entries.length)) return undefined
+  return `This project has coordinator notes${n.holder ? ` (kept by ${n.holder.title})` : ''}: read them with roadmap notes when you need them.`
+}
+
+/** The project whose coordinator `me` is: the one it works in first, else any other. */
+export function heldNotes(board: RoadmapBoard, project: string | undefined, me: string): string | undefined {
+  const held = Object.entries(board.notes ?? {}).filter(([, n]) => n.holder?.session === me).map(([k]) => k)
+  return project && held.includes(project) ? project : held[0]
 }
 
 /**

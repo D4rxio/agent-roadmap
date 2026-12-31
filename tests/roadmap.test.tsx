@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addAction, checkMove, codexReviewAction, doneAction, editAction, markAction, planAction, reviewAction, statusAction, stepAction, takeAction } from '../hooks/actions'
+import { addAction, checkMove, codexReviewAction, doneAction, editAction, markAction, notesAction, planAction, reviewAction, statusAction, stepAction, takeAction } from '../hooks/actions'
 import { inTime, versionAtLeast } from '../hooks/register'
 import { chainSvg, matches, whoseReview } from '../hooks/view'
 
-import { backlogItems, orderProjects, trackDone, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
+import { backlogItems, orderProjects, trackDone, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, notesContext, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
 import type { RoadmapEvent } from '../types'
 
 const PANE = {
@@ -4234,5 +4234,135 @@ test('from the pane: closed steps at the top of a phase fold into one line; a ti
   // The search still finds a folded step.
   await ui.input({ key: 'search', text: 'Closed d7', kind: 'change' })
   expect(await ui.find({ text: /Closed d7\./ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('coordinator notes: the person names one chat, only it writes, entries add up newest first, limits hold', async () => {
+  const A = '/repos/alpha'
+  const role = (at: number, holder: string | null, origin: 'person' | 'agent' = 'person', project = A) => ({ kind: 'coordinator', at, session: 'x', project, holder, origin }) as RoadmapEvent
+  const named = (at: number, id: string) => ({ kind: 'session', at, session: id, title: `Chat ${id}`, actor: 'claude', project: A }) as RoadmapEvent
+  let events: RoadmapEvent[] = [named(1, 'c1'), named(2, 'c2')]
+  const as = (session: string, input: Record<string, unknown>, now: number, project: string | undefined = A, channel: 'tool' | 'cli' = 'tool') => {
+    const r = notesAction({ events, lives: [], now, session, actor: 'claude', channel, project, tz: 60 }, input)
+    events = [...events, ...r.emit]
+    return r
+  }
+  // Nobody has the role: reading works, writing is refused; an agent's own word gives no role.
+  expect(as('c1', {}, 10).text).toContain('No coordinator notes')
+  expect(as('c1', { entry: 'hi' }, 10).ok).toBe(false)
+  events.push(role(11, 'c1', 'agent'))
+  expect(as('c1', { entry: 'hi' }, 12).ok).toBe(false)
+  events.push(role(13, 'c1'))
+  expect(as('c1', { entry: 'first', state: 'all quiet' }, 60_000).ok).toBe(true)
+  expect(as('c1', { entry: 'second' }, 120_000).ok).toBe(true)
+  expect(as('c1', { state: 'busy' }, 180_000).ok).toBe(true)
+  // Every chat reads them; the state is replaced, the entries are not, newest first, in the reader's time.
+  const read = as('c2', {}, 200_000).text
+  expect(read).toContain('State now (1970-01-01 01:03):\nbusy')
+  expect(read).not.toContain('all quiet')
+  expect(read.indexOf('[1970-01-01 01:02] second')).toBeLessThan(read.indexOf('[1970-01-01 01:01] first'))
+  expect(as('c2', { skip: 1 }, 200_000).text).not.toContain('second')
+  // A chat without the role, another project and the CLI do not write.
+  const no = as('c2', { entry: 'mine' }, 200_000)
+  expect(no.ok).toBe(false)
+  expect(no.text).toContain('that is Chat c1')
+  expect(as('c1', { entry: 'cli' }, 200_000, A, 'cli').ok).toBe(false)
+  expect(as('c2', { entry: 'x' }, 200_000, '/repos/beta').ok).toBe(false)
+  // Over a limit nothing is saved, and it says by how much.
+  expect(as('c1', { entry: 'x'.repeat(1012) }, 200_000).text).toContain('Shorten it by 12')
+  expect(as('c1', { entry: 'ok', state: 'x'.repeat(1501) }, 200_000).emit).toEqual([])
+  expect(as('c1', { entry: '  ' }, 200_000).ok).toBe(false)
+  // One at a time: the new chat takes over, the old one writes no more; removed, nobody does. The notes stay.
+  events.push(role(300_000, 'c2'))
+  expect(as('c1', { entry: 'late' }, 300_001).ok).toBe(false)
+  expect(as('c2', { entry: 'took over' }, 300_002).ok).toBe(true)
+  events.push(role(400_000, null))
+  expect(as('c2', { entry: 'late' }, 400_001).ok).toBe(false)
+  // Read in any order, and twice, the notes are the same.
+  const n = fold(events, [], 500_000).notes![A]!
+  expect(n.entries.map(e => e.text)).toEqual(['took over', 'second', 'first'])
+  expect(fold([...events].reverse().concat(events), [], 500_000).notes).toEqual(fold(events, [], 500_000).notes)
+  // What a chat is told: the coordinator the latest entries, within bounds; the others one line.
+  events.push(role(500_000, 'c2'))
+  for (let i = 0; i < 20; i++) as('c2', { entry: `entry ${i} ${'y'.repeat(900)}` }, 600_000 + i)
+  const b = fold(events, [], 700_000)
+  const mine = notesContext(b, A, 'c2', 0)!
+  expect(mine).toContain('entry 19 ')
+  expect(mine).toContain('busy')
+  expect(mine).not.toContain('entry 5 ')
+  expect(mine).toMatch(/… \d+ older entries: roadmap notes with skip \d+/)
+  expect(mine.length).toBeLessThan(7000)
+  const other = notesContext(b, A, 'c1', 0)!
+  expect(other).toContain('kept by Chat c2')
+  expect(other.split('\n').length).toBe(1)
+  expect(notesContext(b, '/repos/beta', 'c1', 0)).toBe(undefined)
+})
+
+test('from the pane: the person makes this chat coordinator; the notes come with the next message and at a new start', async ($, on) => {
+  const events = [
+    { kind: 'plan', at: 1000, session: 'other', track: 'api', title: 'API', review: { required: false }, phases: [{ name: 'P', steps: [{ id: '1', title: 'Retry' }] }] },
+    { kind: 'session', at: 1001, session: 'other', title: 'Old chat', actor: 'claude', project: '/w' },
+    { kind: 'coordinator', at: 1002, session: 'other', project: '/w', holder: 'other', origin: 'person' },
+    { kind: 'journal', at: 1003, session: 'other', project: '/w', entry: 'release waits for the owner', state: 'two chats open' },
+  ] as RoadmapEvent[]
+  const files = new Map<string, string>(events.map((e, i) => [`/home/t/.claude/roadmap/events/${1000 + i}-o-x.json`, JSON.stringify(e)]))
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-seven' }))
+  on('store.get', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  const said: (readonly string[] | undefined)[] = []
+  on('prompt.submit', (_$, e) => {
+    said.push(e.context)
+    return { text: e.text }
+  })
+  on('prompt.context', (_$, e) => ({ blocks: e.blocks }))
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const say = () => $.prompt.submit({ text: 'go on' } as never)
+  const context = async () => (await $.prompt.context({ blocks: [] } as never)).blocks.find(b => b.name === 'coordinatorNotes')?.text ?? ''
+  // Without the role: one line, and no writing.
+  expect(await context()).toContain('kept by Old chat')
+  expect(await context()).not.toContain('release waits')
+  expect(String((await $.tool.call({ tool: 'mcp__roadmap__notes', entry: 'x' } as never) as any).result)).toContain('Not saved')
+  await say()
+  expect(said.pop()).toBe(undefined)
+  // The pane shows the notes to read, once opened.
+  expect(await ui.find({ text: /Old chat · / })).toBeDefined()
+  expect(await ui.find({ text: /release waits for the owner/ })).toBe(undefined)
+  await ui.press({ key: 'notes-toggle' })
+  expect(await ui.find({ text: /release waits for the owner/ })).toBeDefined()
+  expect(await ui.find({ text: /two chats open/ })).toBeDefined()
+  await ui.press({ key: 'coord-take' })
+  expect(await ui.find({ text: /this chat · / })).toBeDefined()
+  expect(await ui.find({ key: 'coord-take' })).toBe(undefined)
+  // The next message carries the notes, once; a new start (or a compaction) reads them again.
+  await say()
+  expect(said.pop()?.join()).toContain('release waits for the owner')
+  await say()
+  expect(said.pop()).toBe(undefined)
+  expect(await context()).toContain('release waits for the owner')
+  expect(String((await $.tool.call({ tool: 'mcp__roadmap__notes', entry: 'new chat took over' } as never) as any).result)).toContain('entry added')
+  expect(await ui.find({ text: /new chat took over/ })).toBeDefined()
+  await ui.press({ key: 'coord-drop' })
+  expect(await ui.find({ text: /no coordinator · / })).toBeDefined()
+  expect(String((await $.tool.call({ tool: 'mcp__roadmap__notes', entry: 'x' } as never) as any).result)).toContain('Not saved')
   await ui.unmount()
 })

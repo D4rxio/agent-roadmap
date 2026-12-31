@@ -7,6 +7,10 @@
 import type { RoadmapEvent, RoadmapFinding, RoadmapLive, RoadmapPriority, RoadmapReviewPolicy, RoadmapStatus } from '../types'
 import {
   BLOCKING_RULE,
+  ENTRY_MAX,
+  STATE_MAX,
+  heldNotes,
+  notesText,
   blocking,
   forProject,
   workingIn,
@@ -50,6 +54,8 @@ export type ActionContext = {
   project?: string
   /** What this machine offers for a review by another model, e.g. Codex installed beside Claude. */
   hints?: { codexInstalled?: boolean; cli?: string }
+  /** Minutes east of UTC, for the times shown. */
+  tz?: number
 }
 
 export type ActionResult = {
@@ -812,6 +818,44 @@ export function statusAction(ctx: ActionContext, input: Record<string, unknown> 
         .join('\n')}`
     : ''
   return { ok: true, text: summary(board, { open: 50, project: all ? '*' : ctx.project }) + others, emit: [] }
+}
+
+/** The most characters of notes one read answers with; older entries come with `skip`. */
+const NOTES_READ_MAX = 20_000
+
+/**
+ * Read a project's coordinator notes, or — the chat the person made its coordinator only — add an entry
+ * and/or replace the state now. Entries are never changed: a correction is a new entry.
+ */
+export function notesAction(ctx: ActionContext, input: Record<string, unknown> = {}): ActionResult {
+  const board = fold(ctx.events, ctx.lives, ctx.now)
+  const held = heldNotes(board, ctx.project, ctx.session)
+  const project = held ?? ctx.project
+  if (!project) return refused('This chat works in no project, so there are no coordinator notes for it.')
+  const notes = board.notes?.[project]
+  const [entry, state] = [text(input.entry), text(input.state)]
+  if (!entry && !state) {
+    if (input.entry !== undefined || input.state !== undefined) return refused('Not saved: the text is empty.')
+    const skip = Math.max(0, Math.floor(Number(input.skip) || 0))
+    if (!notes || (!notes.state && !notes.entries.length)) return { ok: true, text: 'No coordinator notes in this project yet.', emit: [] }
+    const by = notes.holder ? `kept by ${notes.holder.session === ctx.session ? 'this chat' : notes.holder.title}` : 'no coordinator now'
+    return { ok: true, text: `Coordinator notes (${by}), newest first:\n\n${notesText(notes, { tz: ctx.tz ?? 0, max: NOTES_READ_MAX, skip })}`, emit: [] }
+  }
+  if (ctx.channel === 'cli') return refused('Not saved: coordinator notes are written with the roadmap notes tool of the coordinator chat; the CLI only reads them.')
+  if (!held) {
+    return refused(
+      `Not saved: only this project's coordinator writes its notes${notes?.holder ? `, and that is ${notes.holder.title}` : ', and it has none'}. ` +
+        'The person gives the role to a chat in its Roadmap pane; do not write the notes another way. You can read them.',
+    )
+  }
+  for (const [what, said, max] of [['entry', entry, ENTRY_MAX], ['state', state, STATE_MAX]] as const) {
+    if (said && said.length > max) return refused(`Not saved: the ${what} is ${said.length} characters, the limit is ${max}. Shorten it by ${said.length - max}.`)
+  }
+  return {
+    ok: true,
+    text: `Saved: ${[entry ? 'entry added' : '', state ? 'state now replaced' : ''].filter(Boolean).join(', ')}.`,
+    emit: [{ kind: 'journal', at: ctx.now, session: ctx.session, project, entry, state, actor: ctx.actor }],
+  }
 }
 
 /**

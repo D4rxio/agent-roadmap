@@ -274,6 +274,21 @@ reviewer judges the likelihood itself; the scenario is there so you can check it
 step's brief while it needs a review. A `REVISE` carried over from Codex stays a fail, and Needs you says so when none
 of its findings blocks.
 
+**Coordinator notes.** A chat that coordinates a project for days gets summarized again and again and loses
+details. Its notes hold what a new chat needs to take over: a short **state now**, replaced as things change,
+and a dated **journal**, newest first, that is only added to (a correction is a new entry).
+
+- **You give the role.** In Full, in the chat itself: *Make this chat coordinator*. One chat per project; giving it to
+  a new chat takes it from the old one, and *Remove coordinator* (in the open notes) takes it away. No tool gives it.
+- **Handing over**: open a new chat, press the button, write your next message. The notes go with it. They
+  come back by themselves after a compaction. Every other chat of the project is told in one line that they exist.
+- **You read them** under *Coordinator notes* at the top of the pane.
+- **Limits**: 1000 characters an entry, 1500 for the state; more is refused with how much to cut. The coordinator
+  starts with the latest entries (about 6000 characters); older ones are never deleted and are read with `skip`.
+- **What goes where**: steps in the roadmap, lasting rules in memory, the current state and the handover here.
+- **Not a lock.** "Only the coordinator writes" is a rule of the tool: a chat with access to your disk can still change the
+  files. They are plain text, so no passwords, keys or production data.
+
 **No second model at hand.** Without Codex (or another model family) a cross-model step could only wait,
 or be lowered one by one. Full's **⚖ 2nd model: on / off** says it once for the whole roadmap — your word
 only, never an agent's. While it is off, a step that asks for a cross-model review takes a review from a
@@ -312,6 +327,7 @@ verdict: refused.
 | `roadmap edit` | change one step's title or brief (why, scope, done when, what it waits on) without re-laying its track; raise its review policy (only you lower it) |
 | `roadmap step` | read one step's brief before working on it |
 | `roadmap mark` | report a status with evidence (`skipped` needs a reason; `moved` needs a target step and a reason); evidence or a note alone adds to the step's dated history and changes nothing else; propose a priority or backlog (`<track>/*` for a whole track), or a backlog item's `label` |
+| `roadmap notes` | the project coordinator's notes: any chat reads them; the coordinator chat adds an entry or replaces "state now" |
 | `roadmap take` | take a step (a backlog item) into a track when the person asks: it becomes a step there, with its history; the old ref still leads to it |
 | `roadmap done` | close a step: what shipped, evidence, follow-ups (filed in the backlog) |
 | `roadmap review` | record a review of a step's work: pass, findings or fail, with evidence and what the reviewer did (mode, fresh, tests run) |

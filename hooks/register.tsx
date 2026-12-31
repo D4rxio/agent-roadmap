@@ -11,6 +11,9 @@ import type {
 } from '../types'
 import {
   BLOCKING_RULE,
+  ENTRY_MAX,
+  STATE_MAX,
+  notesContext,
   LIVE_MS,
   STATUSES,
   describeCall,
@@ -28,7 +31,7 @@ import {
   policyShort,
   setAside,
 } from './model'
-import { addAction, checkMove, doneAction, editAction, markAction, planAction, reviewAction, statusAction, stepAction, takeAction } from './actions'
+import { addAction, checkMove, doneAction, editAction, markAction, notesAction, planAction, reviewAction, statusAction, stepAction, takeAction } from './actions'
 import type { ActionContext, ActionResult } from './actions'
 import { drawBand, drawChainsPane, drawPaneFit } from './view'
 import type { PaneData } from './view'
@@ -45,6 +48,7 @@ const TOOL_REVIEW = 'mcp__roadmap__review'
 const TOOL_TAKE = 'mcp__roadmap__take'
 const TOOL_ADD = 'mcp__roadmap__add'
 const TOOL_EDIT = 'mcp__roadmap__edit'
+const TOOL_NOTES = 'mcp__roadmap__notes'
 const EMPTY: RoadmapBoard = { tracks: [], sessions: [], agents: [], projects: [], at: 0 }
 
 const board = atom({ plugin: 'roadmap', key: 'board' } as const, EMPTY)
@@ -250,6 +254,8 @@ const journal = {
   codexInstalled: false,
   /** Whether the look for Codex has finished: until then nothing is said about it. */
   codexChecked: false,
+  /** This chat was just made coordinator: its notes go with the person's next message. */
+  notesDue: false,
   /** The project this chat works in (its main repository's folder). */
   project: undefined as string | undefined,
   /** The folder that project was found from. */
@@ -635,6 +641,7 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
     onSecondModel: (on: boolean) => void personSecondModel($, on),
     onOrder: (order: string[]) => void personOrder($, order),
     onProjectOrder: (order: string[]) => void personProjectOrder($, order),
+    onCoordinator: (project: string, on: boolean) => void personCoordinator($, project, on),
   }
 }
 
@@ -753,6 +760,14 @@ async function personOrder($: EngineInterface, order: string[]) {
 /** The person sets the order of projects in the pane. */
 async function personProjectOrder($: EngineInterface, order: string[]) {
   await emit($, { kind: 'setting', at: Date.now(), session: journal.me, projectOrder: order, origin: 'person' })
+}
+
+/** The person makes this chat a project's coordinator, or takes the role from whoever holds it. */
+async function personCoordinator($: EngineInterface, project: string, on: boolean) {
+  await emit($, { kind: 'coordinator', at: Date.now(), session: journal.me, project, holder: on ? journal.me : null, origin: 'person' })
+  // What a chat reads at its start is not read again: the notes go with the person's next message instead.
+  journal.notesDue = on
+  $.ui.toast(on ? 'This chat is the coordinator: it gets the notes with your next message' : 'No coordinator now: the notes stay, read-only')
 }
 
 /** The person says whether a second model family is at hand for cross-model reviews. */
@@ -876,6 +891,7 @@ async function act($: EngineInterface, run: (ctx: ActionContext) => ActionResult
     track: journal.track,
     focus: journal.focus,
     project: journal.project,
+    tz: await read($, tzOffset),
     hints: { codexInstalled: journal.codexInstalled, cli: 'node ~/.claude/mods/roadmap/cli/roadmap.mjs' },
   })
   if (!r.ok) return { result: r.text }
@@ -1253,6 +1269,25 @@ export const register: Register = on => {
         'shows every project\'s tracks.',
       inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'Every project, not only this chat\'s.' } } },
     })
+    await $.tool.register({
+      name: 'notes',
+      isDeferred: false,
+      description:
+        'The project coordinator\'s notes: "state now" and a dated journal, newest first. With no text it reads them (any chat; ' +
+        '`skip` for older entries). Only the chat the person made coordinator in the Roadmap pane writes: `entry` adds one entry ' +
+        `(up to ${ENTRY_MAX} characters; entries are never edited, a correction is a new entry), \`state\` replaces "state now" (up to ${STATE_MAX}): ` +
+        'how things stand, what waits for the person, open chats, what is next. They are for handing over to a new coordinator chat. ' +
+        'Steps belong in the roadmap and lasting rules in memory, not here. The notes lie in plain files on the person\'s disk: ' +
+        'never put passwords, keys or production data in them.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          entry: { type: 'string', description: 'Coordinator only: a new journal entry; its date and time are added.' },
+          state: { type: 'string', description: 'Coordinator only: the whole new "state now", in place of the old one.' },
+          skip: { type: 'number', description: 'Reading: leave out this many of the newest entries.' },
+        },
+      },
+    })
 
     await noteCode($).catch(() => undefined)
     const loadedAt = Date.now()
@@ -1313,7 +1348,10 @@ export const register: Register = on => {
   on('prompt.context', async ($, e, next) => {
     const ran = await next(e)
     const now = await read($, board)
-    if (now.tracks.length === 0) return ran
+    const notes = notesContext(now, journal.project, journal.me, await read($, tzOffset))
+    if (notes) journal.notesDue = false
+    const extra = notes ? [{ name: 'coordinatorNotes', text: notes }] : []
+    if (now.tracks.length === 0) return extra.length ? { ...ran, blocks: [...ran.blocks, ...extra] } : ran
     const text =
       'A roadmap shared by all Claude sessions on this machine is shown to the person in the Roadmap pane.\n' +
       summary(now, { project: journal.project }) +
@@ -1323,7 +1361,7 @@ export const register: Register = on => {
       'and records it with roadmap review). New steps you lay out need a review policy. Put "#<track>/<id>" in each Agent description for that step. Checkpoints ' +
       'are closed by the person, not by you. Open steps are listed most important first (P0 … P3); ' +
       'backlog steps are set aside — do not work on them unless asked. New work → roadmap add puts one step into a track that exists (roadmap edit corrects one step\'s brief); roadmap plan lays out a new track (read roadmap status first).'
-    return { ...ran, blocks: [...ran.blocks, { name: 'roadmap', text }] }
+    return { ...ran, blocks: [...ran.blocks, { name: 'roadmap', text }, ...extra] }
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -1342,6 +1380,11 @@ export const register: Register = on => {
           () => undefined,
         )
       }
+    }
+    if (journal.notesDue) {
+      journal.notesDue = false
+      const notes = notesContext(await read($, board), journal.project, journal.me, await read($, tzOffset))
+      if (notes) return next({ ...e, context: [...(e.context ?? []), notes] })
     }
     return next(e)
   })
@@ -1388,6 +1431,7 @@ export const register: Register = on => {
   on('tool.call', { tool: TOOL_STATUS }, ($, e) => act($, ctx => statusAction(ctx, e as unknown as Record<string, unknown>)))
   on('tool.call', { tool: TOOL_ADD }, ($, e) => act($, ctx => addAction(ctx, e as unknown as Record<string, unknown>)))
   on('tool.call', { tool: TOOL_EDIT }, ($, e) => act($, ctx => editAction(ctx, e as unknown as Record<string, unknown>)))
+  on('tool.call', { tool: TOOL_NOTES }, ($, e) => act($, ctx => notesAction(ctx, e as unknown as Record<string, unknown>)))
   on('tool.call', { tool: TOOL_TAKE }, ($, e) => act($, ctx => takeAction(ctx, e as unknown as Record<string, unknown>)))
   on('tool.call', { tool: TOOL_REVIEW }, ($, e) => act($, ctx => reviewAction(ctx, e as unknown as Record<string, unknown>)))
 

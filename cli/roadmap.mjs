@@ -7,6 +7,8 @@
 //
 //   roadmap status [--all]              this project's open steps by priority (--all: every project), who works now
 //   roadmap step <track>/<id>           a step's brief: why, scope, done when, waits on, unblocks
+//   roadmap notes [--skip n]            the project coordinator's notes, newest first (read only: the
+//                                       coordinator chat writes them with its own tool)
 //   roadmap json                        the whole folded board as JSON, for analysis
 //   roadmap md [track] [--all]          this project's roadmap (or one track) as Markdown
 //   roadmap mermaid [track] [--all] [--out file.md]
@@ -242,7 +244,7 @@ function act(run, activity) {
   const { events, lives } = load()
   const old = existsSync(join(DIR, 'live', `${session}.json`)) ? parse(readFileSync(join(DIR, 'live', `${session}.json`), 'utf8')) : undefined
   const now = Date.now()
-  const r = run({ events, lives, now, session, actor, via, channel: 'cli', project: projectKey, focus: old?.focus })
+  const r = run({ events, lives, now, session, actor, via, channel: 'cli', project: projectKey, tz: offset, focus: old?.focus })
   if (!r.ok) fail(r.text)
   if (r.emit.length) sessionEvent(events, Math.min(now, ...r.emit.map(e => e.at)))
   for (const ev of r.emit) emit(ev)
@@ -315,6 +317,9 @@ function reviewFlag(raw) {
 switch (command) {
   case 'status':
     act(ctx => actions.statusAction(ctx, { all: yes(flags.all) }), 'roadmap status')
+    break
+  case 'notes':
+    act(ctx => actions.notesAction(ctx, { skip: flags.skip }), 'roadmap notes')
     break
   case 'step':
     act(ctx => actions.stepAction(ctx, { step: args[0] }), `roadmap step ${args[0] ?? ''}`)

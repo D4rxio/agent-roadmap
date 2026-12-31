@@ -64,6 +64,13 @@ export type RoadmapEvent =
       projectOrder?: string[]
       origin?: RoadmapOrigin
     }
+  /**
+   * Which chat is a project's coordinator, the person's word only (from the pane): the one chat whose tool
+   * writes the project's coordinator notes. `holder: null` takes the role away.
+   */
+  | { kind: 'coordinator'; at: number; session: string; project?: string; holder: string | null; origin?: RoadmapOrigin }
+  /** The coordinator's notes: an entry added to the journal, a new "state now", or both. */
+  | { kind: 'journal'; at: number; session: string; project?: string; entry?: string; state?: string; actor?: string }
   | {
       kind: 'plan'
       at: number
@@ -452,6 +459,16 @@ export type RoadmapProject = {
   lastAt: number
 }
 
+/** A project's coordinator and its notes. */
+export type RoadmapNotes = {
+  /** The chat that holds the role now. */
+  holder?: { session: string; title: string; at: number }
+  /** How things stand, overwritten as they change. */
+  state?: { text: string; at: number; by: string }
+  /** The journal, newest first. */
+  entries: { at: number; by: string; text: string }[]
+}
+
 export type RoadmapBoard = {
   tracks: RoadmapTrack[]
   sessions: RoadmapSession[]
@@ -468,6 +485,8 @@ export type RoadmapBoard = {
   projectOrder?: string[]
   /** Steps taken into another track, by old ref (`<track>/<id>`) → where each is now. */
   taken?: Record<string, string>
+  /** Coordinator notes, by project key (absent: none). */
+  notes?: Record<string, RoadmapNotes>
   /** An agent's proposed order of tracks, waiting for the person. */
   proposedOrder?: { tracks: string[]; by: string; at: number }
   at: number

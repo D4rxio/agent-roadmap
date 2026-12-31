@@ -10,7 +10,7 @@ Any tool may read it, and append to it under the same rules, so other agents and
   sessions cannot lose each other's updates.
 - The board (tracks, steps, sessions, agents) is computed from all events sorted by `at`. The order in
   which files arrive does not matter, and a duplicate changes nothing. Events of the same millisecond are
-  ordered by kind (`setting`, `session`, `plan`, `add`, `edit`, `agent`, `agent-end`, `step`, `note`, `triage`, `review`),
+  ordered by kind (`setting`, `coordinator`, `journal`, `session`, `plan`, `add`, `edit`, `agent`, `agent-end`, `step`, `note`, `triage`, `review`),
   step reports in the order work goes (`todo`, `running`, `blocked`, `failed`, `skipped`, `moved`, `done`), then
   by their JSON text — every reader folds them the same way.
 - **A worker reports, the person closes.** A worker's `done` on a `checkpoint` step, or on a step that last
@@ -169,6 +169,19 @@ Any tool may read it, and append to it under the same rules, so other agents and
   hold until that condition: its steps keep their states but leave the open list and next work; `hold: null`
   resumes it. Per field the person's latest word wins; an agent's applies only where the person has said
   nothing.
+
+## Coordinator notes
+
+```json
+{"kind":"coordinator","at":0,"session":"s","project":"/repos/alpha","holder":"s","origin":"person"}
+{"kind":"journal","at":0,"session":"s","project":"/repos/alpha","entry":"Release waits for the owner","state":"Two chats open","actor":"claude"}
+```
+
+- `coordinator` names the one chat that keeps a project's notes, the person's word only (another `origin` is
+  ignored); the latest stands, and `holder: null` takes the role away.
+- `journal` adds an `entry`, replaces the `state`, or both. Entries are never changed or removed. Only the holder's tool
+  writes it (1000 characters an entry, 1500 for the state). That is a rule for writers, not a lock: readers take every
+  `journal` event as it is.
 
 ## Taking a step into a track
 

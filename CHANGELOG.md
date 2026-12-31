@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Coordinator notes.** One chat per project, named by the person in the pane (*Make this chat coordinator*, in Full), keeps a short
+  "state now" and a dated journal, newest first; every chat reads them (`roadmap notes`, also in the CLI), and
+  the pane shows them. The notes reach the coordinator when it gets the role and after a compaction, so a
+  new chat can take over from an old one. Entries are only added; too long a text is refused with how much to cut.
+
 ## [0.12.0] — 2026-12-24
 
 ### Changed

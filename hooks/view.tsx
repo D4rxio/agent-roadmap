@@ -1,5 +1,5 @@
 import type { RoadmapBoard, RoadmapPriority, RoadmapReview, RoadmapReviewPolicy, RoadmapStatus, RoadmapStep, RoadmapTrack } from '../types'
-import { blocking, nothingBlocks, backlogItems, byLabel, orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
+import { notesText, stamp, blocking, nothingBlocks, backlogItems, byLabel, orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
 import type { ChainGraph, ChainNode } from './model'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -106,6 +106,8 @@ export type PaneData = {
   /** Whether Working now is open (Full). */
   liveOpen?: boolean
   onLiveOpen?: (open: boolean) => void
+  /** The person makes this chat a project's coordinator (true), or takes the role away. */
+  onCoordinator?: (project: string, on: boolean) => void
   /** Backlog groups opened by hand, track → open. */
   blOpen?: Record<string, boolean>
   onBlOpen?: (track: string, open: boolean) => void
@@ -221,6 +223,70 @@ function thisChat(els: Els, d: PaneData) {
         { text: s ? `${d.focus}  ${s.title}` : t ? t.title : d.focus, main: true },
       ])}
       {Btn(els, d, { key: "unpin", plain: true, onPress: () => d.onPin('') }, "Unpin", <Text><Text dimColor>Unpin</Text></Text>)}
+    </Box>
+  )
+}
+
+/** How many journal entries the open notes show; a tight pane shows fewer. */
+const NOTES_SHOWN = 10
+
+/**
+ * The project's coordinator notes, one line that opens to read. Nothing is drawn for a project without
+ * any, except in Full, in a chat of that project: there the person can give the role.
+ */
+function notesSection(els: Els, d: PaneData) {
+  const { Box, Text } = els
+  const project = d.project
+  if (!project || project === '*') return null
+  const n = d.board.notes?.[project]
+  const mine = n?.holder?.session === d.me
+  const written = !!n && (!!n.state || n.entries.length > 0)
+  const okey = `notes::${project}`
+  const open = d.phaseOpen[okey] === true
+  const give =
+    d.onCoordinator && project === d.here && !mine && (open || d.mode === 'full')
+      ? Btn(els, d, { key: 'coord-take', plain: true, onPress: () => d.onCoordinator?.(project, true) }, 'Make this chat coordinator', <Text><Text color="suggestion">Make this chat coordinator</Text></Text>)
+      : null
+  if (!written && !n?.holder) return give ? <Box key="notes" marginBottom={1}>{give}</Box> : null
+  const last = Math.max(n!.state?.at ?? 0, n!.entries[0]?.at ?? 0)
+  const about = [n!.holder ? (mine ? 'this chat' : n!.holder.title) : 'no coordinator', last ? when(last, d.now, d.tz) : 'empty'].join(' · ')
+  const shown = n!.entries.slice(0, d.fit ? 3 : NOTES_SHOWN)
+  const older = n!.entries.length - shown.length
+  const body = (key: string, text: string) =>
+    text.split('\n').map((l, i) => (
+      <Text key={`${key}-${i}`} wrap="wrap">
+        {l || ' '}
+      </Text>
+    ))
+  return (
+    <Box key="notes" flexDirection="column" marginBottom={1}>
+      <Box key="notes-head" flexDirection="row" gap={1}>
+        {Btn(els, d, { key: 'notes-toggle', plain: true, onPress: () => d.onTogglePhase(okey, !open) }, `${open ? '▾' : '▸'} Coordinator notes`, <Text><Text dimColor>{open ? '▾ ' : '▸ '}</Text><Text bold>Coordinator notes</Text></Text>)}
+        {Line(els, 'notes-about', [{ text: about, main: true, dim: true }])}
+        {give}
+      </Box>
+      {open ? (
+        <Box key="notes-body" flexDirection="column" marginLeft={2} gap={1}>
+          {n!.state ? (
+            <Box key="notes-state" flexDirection="column">
+              <Text bold>{`State now · ${stamp(n!.state.at, d.tz)}`}</Text>
+              {body('state', n!.state.text)}
+            </Box>
+          ) : null}
+          {shown.map((e, i) => (
+            <Box key={`note-${n!.entries.length - i}`} flexDirection="column">
+              <Text dimColor>{stamp(e.at, d.tz)}</Text>
+              {body(`note-${n!.entries.length - i}`, e.text)}
+            </Box>
+          ))}
+          {!written ? <Text dimColor>Nothing written yet.</Text> : null}
+          {older > 0 ? <Text key="notes-older" dimColor>{`… ${older} older — Copy all has every entry`}</Text> : null}
+          <Box key="notes-actions" flexDirection="row" gap={2}>
+            {written ? Btn(els, d, { key: 'notes-copy', plain: true, onPress: (press: any) => d.onCopyText(notesText(n!, { tz: d.tz }), press?.surface ?? 'desktop') }, '⧉ Copy all', <Text><Text dimColor>⧉ Copy all</Text></Text>) : null}
+            {n!.holder && d.onCoordinator ? Btn(els, d, { key: 'coord-drop', plain: true, onPress: () => d.onCoordinator?.(project, false) }, 'Remove coordinator', <Text><Text dimColor>Remove coordinator</Text></Text>) : null}
+          </Box>
+        </Box>
+      ) : null}
     </Box>
   )
 }
@@ -2037,6 +2103,7 @@ export function drawPane(els: Els, d: PaneData) {
               : 'Long lists are cut to fit the pane — the search finds any step.'}
         </Text>
       ) : null}
+      {notesSection(els, d)}
       {thisChat(els, d)}
       {needsYou(els, d)}
       {stateOf(d) === 'hold'
