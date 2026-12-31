@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.1] — 2026-12-31
+
 ### Changed
 - **Coordinator notes have a tab of their own**, *Notes*, beside In progress, To do, On hold, Backlog and Done, in
   Focus and in Full. The role is given there too; the line above the tracks is gone.
@@ -388,6 +390,7 @@ a daily timeline, priorities and a backlog for steps and whole tracks, the perso
 person-confirmed checkpoints, subagents ticking off their steps, Copy as Markdown, and an append-only
 event journal so parallel sessions never lose each other's updates.
 
+[0.13.1]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.13.1
 [0.13.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.13.0
 [0.12.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.12.0
 [0.11.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.11.0
