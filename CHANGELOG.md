@@ -5,6 +5,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Coordinator notes have a tab of their own**, *Notes*, beside In progress, To do, On hold, Backlog and Done, in
+  Focus and in Full. The role is given there too; the line above the tracks is gone.
+
 ## [0.13.0] — 2026-12-31
 
 ### Added
