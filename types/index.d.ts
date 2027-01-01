@@ -497,7 +497,8 @@ export type RoadmapWindow = '1h' | '24h' | '7d' | 'all'
 declare module 'claude-code' {
   interface PluginState {
     roadmap: {
-      board: RoadmapBoard
+      /** Bumped at each fold so the pane and the band draw again; the board itself stays in the module's memory. */
+      board: number
       window: RoadmapWindow
       collapsed: string[]
       view: 'tracks' | 'days'

@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **A large journal no longer empties the pane or silences the tools.** The whole folded board was written to the
+  chat's state, which holds at most 4,194,304 characters; past that the pane said "No tracks yet" and the
+  tools gave no answer. The board now stays in the plugin's memory, folded from the journal's files, and the
+  state holds only a counter. The journal is not changed.
+- **A state write that fails no longer takes a tool's answer with it**: the tool answers from the journal and the
+  pane says what went wrong.
+
 ## [0.13.1] — 2026-12-31
 
 ### Changed

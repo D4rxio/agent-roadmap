@@ -51,7 +51,14 @@ const TOOL_EDIT = 'mcp__roadmap__edit'
 const TOOL_NOTES = 'mcp__roadmap__notes'
 const EMPTY: RoadmapBoard = { tracks: [], sessions: [], agents: [], projects: [], at: 0 }
 
-const board = atom({ plugin: 'roadmap', key: 'board' } as const, EMPTY)
+/**
+ * The folded board is kept in this module's memory (`journal.board`), folded from the journal's files as
+ * the CLI does. The session's state holds only a counter: a fold bumps it, and the pane and the band,
+ * which read it, draw again. The board itself grows with the journal and would pass the state's size
+ * limit (4,194,304 characters), after which every write failed and took the tool's answer with it.
+ * The key stays `board`: a chat started before this change knows no other (its state contract is fixed).
+ */
+const rev = atom({ plugin: 'roadmap', key: 'board' } as const, 0)
 const view = atom({ plugin: 'roadmap', key: 'view' } as const, 'tracks')
 const expanded = atom({ plugin: 'roadmap', key: 'expanded' } as const, [])
 const paneOpen = atom({ plugin: 'roadmap', key: 'paneOpen' } as const, false)
@@ -264,6 +271,10 @@ const journal = {
   /** Every event read, by its name (a loose file's name, or the name it had before it was archived). */
   seen: new Set<string>(),
   events: [] as RoadmapEvent[],
+  /** The board folded from `events` at the last fold: what the tools, the pane and the band read. */
+  board: EMPTY as RoadmapBoard,
+  /** Why the last write to the session's state failed ('' : it did not): the pane says so. */
+  stateError: '',
   /** Loose files present in `events/` at the last look, name → event: what compaction may archive. */
   loose: new Map<string, RoadmapEvent>(),
   bundles: new Set<string>(),
@@ -309,10 +320,41 @@ function parse<T>(text: string): T | undefined {
   }
 }
 
+/**
+ * Asks the pane and the band to draw the new board. A state write that fails must not take the caller
+ * (a tool's answer, a person's click) with it: the reason is kept for the pane, which is asked to draw
+ * anyway.
+ */
+async function drawAgain($: EngineInterface) {
+  try {
+    await update($, rev, n => (Number(n) || 0) + 1)
+    journal.stateError = ''
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    if (why !== journal.stateError) note(`state write failed: ${why}`)
+    journal.stateError = why
+    try {
+      $.ui.invalidate('ui.render')
+    } catch {
+      // Nothing more to ask: the next draw reads the board from memory all the same.
+    }
+  }
+}
+
+/** Reading the counter while drawing is what makes a fold draw the reader again. */
+async function readRev($: EngineInterface): Promise<number> {
+  try {
+    return (await read($, rev)) ?? 0
+  } catch {
+    return 0
+  }
+}
+
 async function republish($: EngineInterface) {
   journal.lastFold = Date.now()
   const next = fold(journal.events, [...journal.lives.values()].map(l => l.live), Date.now())
-  await update($, board, () => next)
+  journal.board = next
+  await drawAgain($)
   const live = next.sessions.filter(s => s.isLive).length
   const running = next.agents.filter(a => a.status === 'running').length
   const tracks = next.tracks.filter(t => !setAside(t)).map(t => {
@@ -524,7 +566,7 @@ async function heartbeat($: EngineInterface, force = false): Promise<boolean> {
 }
 
 async function endAgent($: EngineInterface, agentId: string, status: RoadmapStatus) {
-  const known = (await read($, board)).agents.find(a => a.id === agentId)
+  const known = journal.board.agents.find(a => a.id === agentId)
   journal.agents.delete(agentId)
   if (!known || known.status !== 'running') return
   await emit($, { kind: 'agent-end', at: Date.now(), session: journal.me, agentId, status })
@@ -538,9 +580,11 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
   // The pane shows one project: this chat's own unless the person picked another, or All.
   const picked = await readProjectView($)
   const shown = picked || journal.project || '*'
+  await readRev($)
   return {
-    board: forProject(await read($, board), shown),
-    whole: await read($, board),
+    board: forProject(journal.board, shown),
+    whole: journal.board,
+    stateError: journal.stateError || undefined,
     chainTrack: await readChainTrack($),
     chatTrack: journal.track,
     onChainTrack: (t: string) => void update($, chainTrack, () => t).catch(() => undefined),
@@ -569,9 +613,9 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
     onTogglePhase: (key, open) => void update($, phaseOpen, map => ({ ...map, [key]: open })).catch(() => undefined),
     onCopyTrack: (track, surface) =>
       void (async () => {
-        const t = (await read($, board)).tracks.find(x => x.name === track)
+        const t = journal.board.tracks.find(x => x.name === track)
         if (!t) return
-        const done = await $.ui.copy({ text: trackMarkdown(t, Date.now(), tz, await read($, board)), surface: surface as never })
+        const done = await $.ui.copy({ text: trackMarkdown(t, Date.now(), tz, journal.board), surface: surface as never })
         $.ui.toast(done.isCopied ? `⧉ ${t.title} copied` : `Could not copy: ${done.reason}`)
       })(),
     onCopyAll: surface =>
@@ -585,7 +629,7 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
             : stored === 'days' || (p.mode === 'full' && p.shape === 'days')
               ? 'days'
               : 'tracks'
-        const text = viewMarkdown(forProject(await read($, board), shown), tab, Date.now(), tz)
+        const text = viewMarkdown(forProject(journal.board, shown), tab, Date.now(), tz)
         const done = await $.ui.copy({ text, surface: surface as never })
         $.ui.toast(done.isCopied ? `⧉ ${tab === 'tracks' ? 'Tracks' : tab === 'days' ? 'Days' : tab === 'done' ? 'Done' : tab === 'hold' ? 'On hold' : 'Backlog'} copied` : `Could not copy: ${done.reason}`)
       })(),
@@ -695,7 +739,7 @@ async function refresh($: EngineInterface): Promise<number> {
 }
 
 async function openPane($: EngineInterface) {
-  await update($, paneOpen, () => true)
+  await update($, paneOpen, () => true).catch(() => undefined)
   await $.ui.open({ id: PANE, title: 'Roadmap' })
 }
 
@@ -716,7 +760,7 @@ async function hostOffset($: EngineInterface): Promise<number> {
 
 /** The person's own edits from the pane: each its own event, laid over every plan. */
 async function personAdd($: EngineInterface, track: string, title: string) {
-  const t = (await read($, board)).tracks.find(x => x.name === track)
+  const t = journal.board.tracks.find(x => x.name === track)
   if (!t) return
   const id = nextPersonId(t, journal.events)
   await emit($, { kind: 'add', at: Date.now(), session: journal.me, track, id, title, origin: 'person' })
@@ -784,7 +828,7 @@ async function personTrackTriage($: EngineInterface, track: string, change: { pr
         ? change.backlog ? `${track} moved to backlog` : `↺ ${track} restored`
         : undefined
   // On hold and the backlog are two places a track waits: going to one leaves the other.
-  const t = change.backlog || change.hold ? (await read($, board)).tracks.find(x => x.name === track) : undefined
+  const t = change.backlog || change.hold ? journal.board.tracks.find(x => x.name === track) : undefined
   if (change.backlog && t?.hold) change = { ...change, hold: null }
   if (change.hold && t?.backlog) change = { ...change, backlog: false }
   await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track, ...change, origin: 'person' })
@@ -795,7 +839,7 @@ async function personTrackTriage($: EngineInterface, track: string, change: { pr
 /** The person places a track in a project (a key), or in none (null): their word, as with archiving. */
 async function personPlace($: EngineInterface, track: string, project: string | null) {
   await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track, project, origin: 'person' })
-  const name = project ? (await read($, board)).projects.find(p => p.key === project)?.name ?? project : 'no project'
+  const name = project ? journal.board.projects.find(p => p.key === project)?.name ?? project : 'no project'
   $.ui.toast(`⌂ ${track} → ${name}`)
 }
 
@@ -804,7 +848,7 @@ async function personPlace($: EngineInterface, track: string, project: string | 
  * drops off the list; placing a track there again brings it back. The pane goes back to this chat's own.
  */
 async function personRemoveProject($: EngineInterface, project: string) {
-  const b = await read($, board)
+  const b = journal.board
   const name = b.projects.find(p => p.key === project)?.name ?? project
   for (const t of b.tracks.filter(x => x.project === project)) {
     await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track: t.name, project: null, origin: 'person' })
@@ -819,7 +863,7 @@ async function personRemoveProject($: EngineInterface, project: string) {
  */
 async function personArchive($: EngineInterface, track: string, archived: boolean, done?: boolean) {
   await emit($, { kind: 'triage', at: Date.now(), session: journal.me, track, archived, ...(done === undefined ? {} : { done }), origin: 'person' })
-  const t = (await read($, board)).tracks.find(x => x.name === track)
+  const t = journal.board.tracks.find(x => x.name === track)
   const finished = done === true || (done === undefined && !!t && trackDone(t))
   $.ui.toast(
     archived
@@ -842,7 +886,7 @@ async function setFocus($: EngineInterface, ref: string) {
   journal.activeAt = Date.now()
   await update($, focus, () => ref).catch(() => undefined)
   const track = ref.split('/')[0]
-  if (track) await update($, expanded, list => (list.includes(track) ? list : [...list, track]))
+  if (track) await update($, expanded, list => (list.includes(track) ? list : [...list, track])).catch(() => undefined)
   await heartbeat($)
 }
 
@@ -922,10 +966,10 @@ export const register: Register = on => {
     journal.codexChecked = which !== undefined
     journal.root = e.cwd || undefined
     journal.project = e.cwd ? await detectProject($, e.cwd).catch(() => (transientProject(e.cwd) ? undefined : e.cwd)) : undefined
-    await update($, tzOffset, () => 0)
+    await update($, tzOffset, () => 0).catch(() => undefined)
     void hostOffset($).then(min => update($, tzOffset, () => min)).catch(() => undefined)
     const band = await $.store.get('band').catch(() => undefined)
-    await update($, showBand, () => band !== false)
+    await update($, showBand, () => band !== false).catch(() => undefined)
 
     await $.command.register({
       name: 'roadmap',
@@ -1347,7 +1391,7 @@ export const register: Register = on => {
   // What a new session reads first: the tracks and their open steps.
   on('prompt.context', async ($, e, next) => {
     const ran = await next(e)
-    const now = await read($, board)
+    const now = journal.board
     const notes = notesContext(now, journal.project, journal.me, await read($, tzOffset))
     if (notes) journal.notesDue = false
     const extra = notes ? [{ name: 'coordinatorNotes', text: notes }] : []
@@ -1383,7 +1427,7 @@ export const register: Register = on => {
     }
     if (journal.notesDue) {
       journal.notesDue = false
-      const notes = notesContext(await read($, board), journal.project, journal.me, await read($, tzOffset))
+      const notes = notesContext(journal.board, journal.project, journal.me, await read($, tzOffset))
       if (notes) return next({ ...e, context: [...(e.context ?? []), notes] })
     }
     return next(e)
@@ -1398,7 +1442,7 @@ export const register: Register = on => {
       return { text: `Roadmap band above the prompt ${next ? 'shown' : 'hidden'}.` }
     }
     if (arg === 'copy') {
-      const b = forProject(await read($, board), (await readProjectView($)) || journal.project || '*')
+      const b = forProject(journal.board, (await readProjectView($)) || journal.project || '*')
       const done = await $.ui.copy({ text: boardMarkdown(b, Date.now(), await read($, tzOffset)) })
       return { text: done.isCopied ? 'Roadmap copied as Markdown.' : `Could not copy: ${done.reason}` }
     }
@@ -1451,7 +1495,7 @@ export const register: Register = on => {
   on('agent.spawn', async ($, e, next) => {
     const ran = await next(e)
     if (!('agentId' in ran) || !ran.agentId) return ran
-    const ref = refInText(e.description ?? '', (await read($, board)).tracks, journal.track)
+    const ref = refInText(e.description ?? '', journal.board.tracks, journal.track)
     if (ref) await setFocus($, `${ref.track}/${ref.id}`)
     journal.agents.set(ran.agentId, { tools: 0 })
     await emit($, {
@@ -1519,7 +1563,8 @@ export const register: Register = on => {
     // Like the pane: a band that cannot draw says so, with its toggle, instead of vanishing.
     try {
       if (e.props.hasSurvey || !(await read($, showBand))) return next(e)
-      const b = await read($, board)
+      await readRev($)
+      const b = journal.board
       if (b.tracks.length === 0) return next(e)
       return drawBand($.ui.resolve(e), {
         // The band speaks for this chat's project.

@@ -94,6 +94,8 @@ export type PaneData = {
   richButtons: boolean
   /** The plugin's code changed on disk since this chat loaded it. */
   outdated?: boolean
+  /** Why the session's state could not be written, if it could not: the pane may lag behind the journal. */
+  stateError?: string
   /** Focus shows what matters now; Full every view and control. */
   mode?: 'focus' | 'full'
   onMode?: (mode: 'focus' | 'full') => void
@@ -2078,11 +2080,17 @@ export function drawPane(els: Els, d: PaneData) {
       )}
     </Box>
   ) : null
+  const unsaved = d.stateError ? (
+    <Text key="state-error" color="warning" wrap="wrap">
+      {`The roadmap could not update this pane's state (${d.stateError.length > 160 ? `${d.stateError.slice(0, 159)}…` : d.stateError}). The tools still answer from the journal; what is shown may lag — /roadmap refresh draws it again.`}
+    </Text>
+  ) : null
   if (d.board.tracks.length === 0 && d.board.sessions.length === 0) {
     return (
       <Box flexDirection="column">
         {header(els, d)}
         {stale}
+        {unsaved}
         <Text dimColor>No tracks yet. Ask Claude to lay one out, e.g. "add a roadmap track for the API work".</Text>
       </Box>
     )
@@ -2091,6 +2099,7 @@ export function drawPane(els: Els, d: PaneData) {
     <Box flexDirection="column">
       {header(els, d)}
       {stale}
+      {unsaved}
       {d.fit ? (
         <Text key="fit-note" color="warning" wrap="truncate-end">
           {shapeOf(d) === 'days' && (stateOf(d) === 'tracks' || stateOf(d) === 'todo')

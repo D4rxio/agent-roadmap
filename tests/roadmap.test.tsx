@@ -4376,3 +4376,105 @@ test('from the pane: the person makes this chat coordinator; the notes come with
   expect(await ui.find({ key: 'coord-take' })).toBe(undefined)
   await ui.unmount()
 })
+
+/** An engine over files in memory, for the two tests of a journal larger than the session's state may hold. */
+function bigEngine(on: any, files: Map<string, string>) {
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$: any, e: any) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$: any, e: any) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$: any, e: any) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$: any, e: any) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('env.get', (_$: any, e: any) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-big' }))
+  on('store.get', () => ({ value: undefined }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$: any, e: any) => e)
+}
+
+/** Every roadmap tool a chat works with answers, and the pane draws the change: `added` is the track's new count. */
+async function toolsAnswer($: any, ui: any, added: RegExp) {
+  const call = async (tool: string, input: Record<string, unknown>) =>
+    String((await $.tool.call({ tool: `mcp__roadmap__${tool}`, ...input } as never)).result)
+  expect(await call('status', {})).toContain('p0-t0')
+  expect(await call('add', { track: 'p0-t0', title: 'Added to a big journal', id: 'new', review: { required: false } })).toContain('p0-t0/new')
+  expect(await ui.find({ text: added })).toBeDefined()
+  expect(await call('mark', { step: 'p0-t0/new', status: 'running' })).toContain('running')
+  expect(await call('done', { step: 'p0-t0/new', shipped: 'it', evidence: 'tests' })).toContain('done')
+  expect(await call('notes', { entry: 'written over a big journal' })).toContain('entry added')
+  expect(await call('notes', {})).toContain('written over a big journal')
+}
+
+test('a journal several times the state limit: the pane draws, the tools answer, the state stays small', async ($, on) => {
+  const files = new Map<string, string>()
+  const text = 'synthetic words for a long history '.repeat(60)
+  const events: RoadmapEvent[] = []
+  let at = Date.now() - 100_000
+  for (const p of [0, 1, 2, 3]) {
+    const project = p === 0 ? '/w' : `/repos/p${p}`
+    for (let t = 0; t < 10; t++) {
+      const track = `p${p}-t${t}`
+      const steps = Array.from({ length: 20 }, (_, i) => ({ id: `${i}`, title: `Step ${i}` }))
+      events.push({ kind: 'plan', at: at++, session: 's', track, title: `Track ${track}`, project, phases: [{ name: 'Work', steps }] } as RoadmapEvent)
+      for (const s of steps) {
+        for (let n = 0; n < 12; n++) events.push({ kind: 'step', at: at++, session: 's', track, id: s.id, status: 'running', evidence: text } as RoadmapEvent)
+        if (Number(s.id) > 2) events.push({ kind: 'step', at: at++, session: 's', track, id: s.id, status: 'done', evidence: text } as RoadmapEvent)
+      }
+    }
+  }
+  events.push({ kind: 'coordinator', at: at++, session: 'session-big', project: '/w', holder: 'session-big', origin: 'person' })
+  const rows = events.map((e, i) => JSON.stringify({ n: `${e.at}-s-${i}.json`, e }))
+  files.set('/home/t/.claude/roadmap/archive/1-s-x.jsonl', [JSON.stringify({ count: events.length }), ...rows].join('\n') + '\n')
+  const journalSize = [...files.values()].reduce((n, f) => n + f.length, 0)
+  expect(journalSize > 20_000_000).toBe(true)
+  // The board folded from it would not fit the state.
+  expect(JSON.stringify(fold(events, [], at)).length > 4_194_304).toBe(true)
+
+  bigEngine(on, files)
+  const sizes = new Map<string, number>()
+  on('state.set', (_$: any, e: any, next: any) => {
+    sizes.set(e.key, Math.max(sizes.get(e.key) ?? 0, JSON.stringify(e.value ?? null).length))
+    return next(e)
+  })
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ text: /Track p0-t0/ })).toBeDefined()
+  expect(await ui.find({ text: /No tracks yet|could not/ })).toBe(undefined)
+  await toolsAnswer($, ui, /^17\/21$/)
+  await ui.unmount()
+  // Everything this chat keeps in the state, together: far under the limit, whatever the journal's size.
+  expect(sizes.has('board')).toBe(true)
+  expect([...sizes.values()].reduce((a, b) => a + b, 0) < 10_000).toBe(true)
+})
+
+test('a state write that fails: the tools still answer and the pane says why', async ($, on) => {
+  const files = new Map<string, string>()
+  const put = (name: string, e: unknown) => files.set(`/home/t/.claude/roadmap/events/${name}.json`, JSON.stringify(e))
+  put('1-s-a', { kind: 'plan', at: 1, session: 's', track: 'p0-t0', title: 'Track one', project: '/w', phases: [{ name: 'Work', steps: [{ id: '1', title: 'Fence' }] }] })
+  put('2-s-b', { kind: 'coordinator', at: 2, session: 'session-big', project: '/w', holder: 'session-big', origin: 'person' })
+  bigEngine(on, files)
+  let failing = true
+  on('state.set', (_$: any, e: any, next: any) => (failing ? { deny: 'the value is over the limit' } : next(e)))
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ text: /Track one/ })).toBeDefined()
+  expect(await ui.find({ text: /No tracks yet/ })).toBe(undefined)
+  expect(await ui.find({ text: /could not update this pane's state \(.*over the limit/ })).toBeDefined()
+  await toolsAnswer($, ui, /^0\/2$/)
+  // Once a write goes through again, the message goes away.
+  failing = false
+  await $.tool.call({ tool: 'mcp__roadmap__status' } as never)
+  expect(await ui.find({ text: /could not update this pane's state/ })).toBe(undefined)
+  await ui.unmount()
+})
