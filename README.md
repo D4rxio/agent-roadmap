@@ -14,6 +14,11 @@ what happened across five chats, and a fresh session knows where things stand.
 <p align="center"><img src="docs/pane.svg" width="720" alt="The Roadmap pane in Full: the Focus / Full switch, the second-model switch and Copy; the project row; tracks by state (In progress, To do, Backlog, Done) with counts; the List / Days / Chains view and the Manual / Priority sort; the step this chat holds, search, Needs you with a cross-model review to confirm (with what the reviewer declared), a proposed move from a track in the backlog with Confirm move and Reject, and a step unblocked today; an open track whose header counts a lowered review, a step that passed a lowered review with findings not reviewed again, a step's actions open under ⋯ (Done, Priority, Copy, Skip, Review, Backlog), a skipped step, the person's own item, and Working now opened, with older agents hidden"></p>
 <p align="center"><sub>Illustration with sample data.</sub></p>
 
+## What's new in 0.13.2
+
+- **A large journal no longer empties the pane or silences the tools** — what a chat keeps in the app's state no longer
+  grows with the journal, and a tool answers even if that state cannot be written.
+
 ## What's new in 0.13.1
 
 - **Coordinator notes in a tab of their own** — *Notes*, beside Done, in Focus and in Full; the role is given there.

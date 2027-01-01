@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.2] — 2027-01-01
+
 ### Fixed
 - **A large journal no longer empties the pane or silences the tools.** The whole folded board was written to the
   chat's state, which holds at most 4,194,304 characters; past that the pane said "No tracks yet" and the
@@ -398,6 +400,7 @@ a daily timeline, priorities and a backlog for steps and whole tracks, the perso
 person-confirmed checkpoints, subagents ticking off their steps, Copy as Markdown, and an append-only
 event journal so parallel sessions never lose each other's updates.
 
+[0.13.2]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.13.2
 [0.13.1]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.13.1
 [0.13.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.13.0
 [0.12.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.12.0
