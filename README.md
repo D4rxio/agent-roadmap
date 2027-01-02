@@ -241,8 +241,9 @@ started yet, In progress shows the tracks to do. In Full, **View** shows the ope
   dependency on another project's step says which project it is in.
 - **This chat.** The step this chat holds, first thing in its pane; every pane marks which chat holds which step.
 - **Needs you.** Checkpoints, proposed skips and moves, and reviews to confirm, each waiting for
-  **Confirm / Reject** — also in a track set aside in the backlog, since such a step can still hold up
-  work elsewhere; failed steps; and steps left running with nobody on them (**◌ stale**). A step's own
+  **Confirm / Reject** — also in a track set aside in the backlog or closed, since such a step can still
+  hold up work elsewhere; several proposed moves, or skips, of one track fold into one line that opens to the
+  list and **Confirm all**; failed steps; and steps left running with nobody on them (**◌ stale**). A step's own
   **⋯** offers the same: **Confirm move → <target>** or **Confirm skip**, with the reason, and **Reject**.
   **▸ Unblocked today** lists steps that became free to start in the last day — the last step they waited
   on closed, perhaps in another track — so a stage that may begin is not missed.

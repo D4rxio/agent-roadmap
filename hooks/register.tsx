@@ -31,8 +31,8 @@ import {
   policyShort,
   setAside,
 } from './model'
-import { addAction, checkMove, doneAction, editAction, markAction, notesAction, planAction, reviewAction, statusAction, stepAction, takeAction } from './actions'
-import type { ActionContext, ActionResult } from './actions'
+import { addAction, checkMove, confirmProposals, doneAction, editAction, markAction, notesAction, planAction, reviewAction, statusAction, stepAction, takeAction } from './actions'
+import type { ActionContext, ActionResult, ShownProposal } from './actions'
 import { drawBand, drawChainsPane, drawPaneFit } from './view'
 import type { PaneData } from './view'
 import type { RoadmapView } from './view'
@@ -532,13 +532,15 @@ async function compact($: EngineInterface): Promise<void> {
   }
 }
 
-/** Adds one event to the shared journal: a file of its own, so no session overwrites another. */
-async function emit($: EngineInterface, ev: RoadmapEvent) {
-  const name = `${ev.at}-${journal.me.slice(0, 8)}-${rand()}.json`
-  journal.seen.add(name)
-  journal.events.push(ev)
-  journal.loose.set(name, ev)
-  await $.fs.write(`${journal.dir}/events/${name}`, JSON.stringify(ev))
+/** Adds events to the shared journal: each a file of its own, so no session overwrites another. */
+async function emit($: EngineInterface, events: RoadmapEvent | RoadmapEvent[]) {
+  for (const ev of Array.isArray(events) ? events : [events]) {
+    const name = `${ev.at}-${journal.me.slice(0, 8)}-${rand()}.json`
+    journal.seen.add(name)
+    journal.events.push(ev)
+    journal.loose.set(name, ev)
+    await $.fs.write(`${journal.dir}/events/${name}`, JSON.stringify(ev))
+  }
   await republish($)
 }
 
@@ -643,6 +645,7 @@ async function paneData($: EngineInterface, e: any): Promise<PaneData> {
     focus: await readFocus($),
     onPin: ref => void setFocus($, ref),
     onSkip: (track, id, reason) => void personSkip($, track, id, reason),
+    onConfirmAll: (track, kind, shown) => void personConfirmAll($, track, kind, shown),
     onMove: (track, id, to, reason) => void personMove($, track, id, to, reason),
     onCycle: (track, id, status) => void personStatus($, track, id, status),
     onAdd: (track, title) => void personAdd($, track, title),
@@ -916,6 +919,15 @@ async function personMove($: EngineInterface, track: string, id: string, to: str
   }
   await emit($, { kind: 'step', at: Date.now(), session: journal.me, track, id, status: 'moved', movedTo: to.trim(), reason: reason.trim() || undefined, origin: 'person', actor: 'person' })
   $.ui.toast(`↪ ${track}/${id} moved to ${to.trim()}`)
+}
+
+/** The person confirms a track's proposed moves, or skips, together: exactly the ones the pane showed. */
+async function personConfirmAll($: EngineInterface, track: string, kind: 'moved' | 'skipped', shown: ShownProposal[]) {
+  await sync($).catch(() => undefined)
+  const { emit: events, left } = confirmProposals({ events: journal.events, now: Date.now(), session: journal.me }, track, kind, shown)
+  await emit($, events)
+  const what = kind === 'moved' ? `↪ ${track}: ${events.length} moved` : `↷ ${track}: ${events.length} skipped`
+  $.ui.toast(left.length ? `${what}; not confirmed, changed since shown: ${left.join(', ')}` : what)
 }
 
 /**

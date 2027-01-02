@@ -5,6 +5,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **What waits for you shows from closed tracks too.** A proposed move, skip or finish whose step lies in a track
+  you closed was counted nowhere and could not be answered; it now stands in Needs you, marked "track closed",
+  and counts in "N to confirm". Answering it leaves the track closed. A broken move in a closed track shows too.
+- **`mark` and `done` say where you will find it**: for a step in a closed track, under Needs you only.
+
+### Added
+- **Confirm a track's proposals together.** Two or more proposed moves, or skips, in one track fold into one line
+  in Needs you. Open it to see each one with its reason and press *Confirm all 15 moves*; each can still be
+  confirmed or rejected on its own. One that changed since it was shown is left as it is. Work reported done is
+  never grouped.
+
 ## [0.13.2] — 2027-01-01
 
 ### Fixed

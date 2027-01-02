@@ -128,7 +128,7 @@ write. Nothing is written when an action refuses, and the refusal says why and w
   a bundle; `heartbeat` writes `live/<session>.json`.
 - **Tools.** Each tool call runs a shared action through `act`, writes what it returns, and folds again.
 - **The person's actions.** Buttons in the pane write events with `origin: "person"`: confirm, reject,
-  skip, move (checked again at the moment of confirming), add, edit, triage, place, archive, pin.
+  skip, move (checked again at the moment of confirming), a track's proposals together (`confirmProposals`), add, edit, triage, place, archive, pin.
 - **State.** Per-chat UI state lives in named atoms (`board`, `view`, `expanded`, `focus`, `project`,
   `chainTrack`, …). The folded board is not among them: it stays in the module's memory and the
   `board` atom is only a counter that makes the panes draw again, so the state's size limit (4,194,304

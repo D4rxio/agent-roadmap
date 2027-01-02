@@ -162,6 +162,46 @@ function waiting(
   return "awaiting the person's confirmation (checkpoint or reopened after failure)"
 }
 
+/** Where the person finds a step that waits for them when its track is closed: nowhere but Needs you. */
+function closedNote(ctx: ActionContext, extra: RoadmapEvent[], track: string, id: string): string {
+  const t = fold([...ctx.events, ...extra], [], ctx.now).tracks.find(x => x.name === track)
+  if (!t?.archived || t.steps.find(s => s.id === id)?.status !== 'awaiting') return ''
+  return ` Track ${track} is closed: the person sees this step under Needs you in the Roadmap pane, not among the open tracks; the track stays closed.`
+}
+
+/** One proposal as the pane showed it to the person. */
+export type ShownProposal = { id: string; to?: string; reason?: string }
+
+/**
+ * The person confirms a track's proposed moves, or its proposed skips, together. Covers exactly what the pane
+ * showed: one answered or changed since, or a move that an earlier one in the group turned into a loop,
+ * is left as it is and counted in `left`.
+ */
+export function confirmProposals(
+  ctx: Pick<ActionContext, 'events' | 'now' | 'session'>,
+  track: string,
+  kind: 'moved' | 'skipped',
+  shown: ShownProposal[],
+): { emit: RoadmapEvent[]; left: string[] } {
+  const emit: RoadmapEvent[] = []
+  const left: string[] = []
+  for (const p of shown) {
+    const s = fold([...ctx.events, ...emit], [], ctx.now).tracks.find(t => t.name === track)?.steps.find(x => x.id === p.id)
+    const same =
+      s?.status === 'awaiting' && s.proposed === kind && !s.moveProblem &&
+      (kind === 'moved' ? s.movedTo === p.to && s.moveReason === p.reason : s.skipReason === p.reason)
+    if (!same) {
+      left.push(p.id)
+      continue
+    }
+    emit.push({
+      kind: 'step', at: ctx.now, session: ctx.session, track, id: p.id, status: kind,
+      ...(kind === 'moved' ? { movedTo: p.to } : {}), reason: p.reason, origin: 'person', actor: 'person',
+    })
+  }
+  return { emit, left }
+}
+
 /** Lay out (or re-lay) one track. Refuses a layout whose dependencies close a loop. */
 export function planAction(ctx: ActionContext, input: Record<string, unknown>): ActionResult {
   const track = slug(String(input.track ?? ''))
@@ -516,7 +556,7 @@ export function markAction(ctx: ActionContext, input: Record<string, unknown>): 
         : `${ref2} → ${s?.status ?? status}.`
   return {
     ok: true,
-    text: said + (status === 'running' ? hiddenNote(ctx, emit, ref.track, ref.id) : ''),
+    text: said + closedNote(ctx, emit, ref.track, ref.id) + (status === 'running' ? hiddenNote(ctx, emit, ref.track, ref.id) : ''),
     emit,
     track: ref.track,
     focus: status === 'running' ? ref2 : undefined,
@@ -638,7 +678,7 @@ export function doneAction(ctx: ActionContext, input: Record<string, unknown>): 
   const state = s?.status === 'awaiting' ? waiting(s) : (s?.status ?? status)
   return {
     ok: true,
-    text: `${ref2} → ${state}.${ups}`,
+    text: `${ref2} → ${state}.${closedNote(ctx, emit, ref.track, ref.id)}${ups}`,
     emit,
     track: ref.track,
     focus: ref2,

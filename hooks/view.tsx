@@ -1,6 +1,7 @@
 import type { RoadmapBoard, RoadmapPriority, RoadmapReview, RoadmapReviewPolicy, RoadmapStatus, RoadmapStep, RoadmapTrack } from '../types'
-import { notesText, stamp, blocking, nothingBlocks, backlogItems, byLabel, orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
-import type { ChainGraph, ChainNode } from './model'
+import { notesText, stamp, blocking, nothingBlocks, backlogItems, byLabel, orderProjects, setAside, movedAway, declaredShort, declaredText, loweredText, policyOf, policyShort, stricter, ICONS, PRIORITIES, attention, groupProposals, chainGraph, chainText, externalNote, mermaidOf, rankFor, trackDone, workingIn, family, byPriority, days, doneSeries, dayOf, duration, progress, progressBar, when } from './model'
+import type { ChainGraph, ChainNode, ProposalGroup } from './model'
+import type { ShownProposal } from './actions'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Els = Record<string, any>
@@ -90,6 +91,8 @@ export type PaneData = {
   onSkip: (track: string, id: string, reason: string) => void
   /** The person confirms a proposed move: the step's obligation goes to `to`, for `reason`. */
   onMove: (track: string, id: string, to: string, reason: string) => void
+  /** The person confirms a track's proposed moves, or skips, together: exactly the ones shown. */
+  onConfirmAll: (track: string, kind: 'moved' | 'skipped', shown: ShownProposal[]) => void
   /** Whether this engine draws styled content inside a Button (2.1.295 on). */
   richButtons: boolean
   /** The plugin's code changed on disk since this chat loaded it. */
@@ -852,15 +855,124 @@ function copyStep(els: Els, d: PaneData, st: { track: string; id: string; title:
   )
 }
 
-/** "(in backlog)" after a step that waits for the person although it, or its track, is set aside. */
+/** " · track closed" and the like, for a track out of the open list; '' for an open one. */
+function trackNote(d: PaneData, track: string): string {
+  const t = d.board.tracks.find(x => x.name === track)
+  return t?.archived ? ' · track closed' : t?.hold ? ' · track on hold' : t?.backlog ? ' · track in backlog' : ''
+}
+
+/** The same after a step that waits for the person although it, or its track, is set aside. */
 function shelvedNote(d: PaneData, st: RoadmapStep): { text: string; dim: true }[] {
-  const t = d.board.tracks.find(x => x.name === st.track)
-  return t?.hold ? [{ text: ' · track on hold', dim: true }] : t?.backlog ? [{ text: ' · track in backlog', dim: true }] : st.backlog ? [{ text: ' · in backlog', dim: true }] : []
+  const text = trackNote(d, st.track) || (st.backlog ? ' · in backlog' : '')
+  return text ? [{ text, dim: true }] : []
+}
+
+/** One step that waits for the person's word, with its reason or evidence and the two answers. */
+function awaitingStep(els: Els, d: PaneData, st: RoadmapStep) {
+  const { Box, Text, Button } = els
+  return (
+    <Box key={`await-${st.track}-${st.id}`} flexDirection="column" marginTop={1}>
+      {Line(els, `await-line-${st.track}-${st.id}`, [
+        { text: '◆ ', color: 'permission' },
+        { text: `${st.track}/${st.id} `, bold: true },
+        { text: st.title, main: true },
+        ...shelvedNote(d, st),
+      ])}
+      {st.reviewPending ? (
+        <Text dimColor wrap="truncate-end">{`   waits for ${whoseReview(st, d.board.secondModel?.off)}${st.review?.independence === 'cross-model' && !d.board.secondModel?.off ? ` — a model other than ${family(st.implementer?.actor)} must review it` : ''}${st.reviewState === 'failed' ? `; the last one failed${roundOf(st, st.reviews[st.reviews.length - 1])}` : ''}`}</Text>
+      ) : st.reviewState === 'reviewed' && st.passedReview ? (
+        <Text dimColor wrap="truncate-end">{`   ⚖ ${st.passedReview.verdict} by ${st.passedReview.actor}${st.passedReview.via ? ` (${st.passedReview.via})` : ''}${roundOf(st, st.passedReview)}${declaredText(st.passedReview) ? ` · ${declaredText(st.passedReview)}` : ''}${st.passedReview.evidence ? ` — ${st.passedReview.evidence}` : ''}`}</Text>
+      ) : st.proposed === 'moved' ? (
+        <Text dimColor wrap="truncate-end">{st.moveProblem
+          ? `   proposes moving it to ${st.movedTo ?? '?'}, but ${st.moveProblem} — reject it, or ask for another target`
+          : `   proposes moving it to ${st.movedTo ?? '?'}: ${st.moveReason ?? 'no reason given'}${st.lastBy ? ` · by ${st.lastBy}` : ''}`}</Text>
+      ) : st.proposed === 'skipped' ? (
+        <Text dimColor wrap="truncate-end">{`   proposes skipping: ${st.skipReason ?? 'no reason given'}${st.lastBy ? ` · by ${st.lastBy}` : ''}`}</Text>
+      ) : st.evidence || st.lastBy ? (
+        <Text dimColor wrap="truncate-end">{`   ${st.evidence ?? `by ${st.lastBy}`}${(st.history?.length ?? 0) > 1 ? ` · +${st.history!.length - 1} earlier` : ''}`}</Text>
+      ) : null}
+      {reviewNotes(els, st)}
+      <Box flexDirection="row" gap={1} marginTop={0}>
+        <Text>{'  '}</Text>
+        {st.moveProblem ? null : (
+        <Button
+          key={`ok-${st.track}-${st.id}`}
+          variant="primary"
+          onPress={() =>
+            st.proposed === 'skipped'
+              ? d.onSkip(st.track, st.id, st.skipReason ?? '')
+              : st.proposed === 'moved'
+                ? d.onMove(st.track, st.id, st.movedTo ?? '', st.moveReason ?? '')
+                : d.onDecide(st.track, st.id, 'done')
+          }
+        >
+          {st.proposed === 'skipped'
+            ? 'Confirm skip'
+            : st.proposed === 'moved'
+              ? 'Confirm move'
+              : st.reviewPending
+                ? st.reviewState === 'failed'
+                  ? 'Confirm despite the failed review'
+                  : `Confirm without ${whoseReview(st, d.board.secondModel?.off)}`
+                : 'Confirm ✓'}
+        </Button>
+        )}
+        <Button
+          key={`no-${st.track}-${st.id}`}
+          onPress={() => d.onDecide(st.track, st.id, st.proposed === 'skipped' || st.proposed === 'moved' ? 'todo' : 'failed')}
+        >
+          Reject
+        </Button>
+        {copyStep(els, d, st)}
+      </Box>
+    </Box>
+  )
+}
+
+/**
+ * Proposed moves, or skips, of one track, answered together. Folded to one line; the button that confirms
+ * them all comes with the list, so what it covers is always in sight. Each can still be answered on its own.
+ */
+function proposalGroup(els: Els, d: PaneData, g: ProposalGroup) {
+  const { Box, Text, Button } = els
+  const id = `${g.track}-${g.kind}`
+  // No track has an empty name, so this never meets a phase's own key.
+  const fold = `::needs::${g.track}::${g.kind}`
+  const open = d.phaseOpen[fold] === true
+  const what = `${g.steps.length} ${g.kind === 'moved' ? 'moves' : 'skips'}`
+  return (
+    <Box key={`group-${id}`} flexDirection="column" marginTop={1}>
+      <Box flexDirection="row" gap={1}>
+        {Btn(
+          els,
+          d,
+          { key: `groupfold-${id}`, plain: true, onPress: () => d.onTogglePhase(fold, !open) },
+          `${open ? '▾' : '▸'} ◆ ${g.track} · ${what} to confirm`,
+          <Text><Text dimColor>{open ? '▾ ' : '▸ '}</Text><Text color="permission">◆ </Text><Text bold>{g.track}</Text>{` · ${what} to confirm`}</Text>,
+        )}
+        {trackNote(d, g.track) ? <Text dimColor>{trackNote(d, g.track)}</Text> : null}
+      </Box>
+      {open ? (
+        <Box flexDirection="row" gap={1}>
+          <Text>{'  '}</Text>
+          <Button
+            key={`okall-${id}`}
+            variant="primary"
+            onPress={() => d.onConfirmAll(g.track, g.kind, g.steps.map(s => (g.kind === 'moved' ? { id: s.id, to: s.movedTo, reason: s.moveReason } : { id: s.id, reason: s.skipReason })))}
+          >
+            {`Confirm all ${what}`}
+          </Button>
+        </Box>
+      ) : null}
+      {open ? g.steps.map(st => awaitingStep(els, d, st)) : null}
+    </Box>
+  )
 }
 
 function needsYou(els: Els, d: PaneData) {
   const { Box, Text, Button } = els
   const needs = attention(d.board)
+  const { groups, single } = groupProposals(needs.awaiting)
   const order = d.board.proposedOrder
   // No Codex found and steps that wait for another model: say once that the person can turn it off.
   const crossWaiting =
@@ -957,63 +1069,8 @@ function needsYou(els: Els, d: PaneData) {
           </Box>
         </Box>
       ))}
-      {needs.awaiting.map(st => (
-        <Box key={`await-${st.track}-${st.id}`} flexDirection="column" marginTop={1}>
-          {Line(els, `await-line-${st.track}-${st.id}`, [
-            { text: '◆ ', color: 'permission' },
-            { text: `${st.track}/${st.id} `, bold: true },
-            { text: st.title, main: true },
-            ...shelvedNote(d, st),
-          ])}
-          {st.reviewPending ? (
-            <Text dimColor wrap="truncate-end">{`   waits for ${whoseReview(st, d.board.secondModel?.off)}${st.review?.independence === 'cross-model' && !d.board.secondModel?.off ? ` — a model other than ${family(st.implementer?.actor)} must review it` : ''}${st.reviewState === 'failed' ? `; the last one failed${roundOf(st, st.reviews[st.reviews.length - 1])}` : ''}`}</Text>
-          ) : st.reviewState === 'reviewed' && st.passedReview ? (
-            <Text dimColor wrap="truncate-end">{`   ⚖ ${st.passedReview.verdict} by ${st.passedReview.actor}${st.passedReview.via ? ` (${st.passedReview.via})` : ''}${roundOf(st, st.passedReview)}${declaredText(st.passedReview) ? ` · ${declaredText(st.passedReview)}` : ''}${st.passedReview.evidence ? ` — ${st.passedReview.evidence}` : ''}`}</Text>
-          ) : st.proposed === 'moved' ? (
-            <Text dimColor wrap="truncate-end">{st.moveProblem
-              ? `   proposes moving it to ${st.movedTo ?? '?'}, but ${st.moveProblem} — reject it, or ask for another target`
-              : `   proposes moving it to ${st.movedTo ?? '?'}: ${st.moveReason ?? 'no reason given'}${st.lastBy ? ` · by ${st.lastBy}` : ''}`}</Text>
-          ) : st.proposed === 'skipped' ? (
-            <Text dimColor wrap="truncate-end">{`   proposes skipping: ${st.skipReason ?? 'no reason given'}${st.lastBy ? ` · by ${st.lastBy}` : ''}`}</Text>
-          ) : st.evidence || st.lastBy ? (
-            <Text dimColor wrap="truncate-end">{`   ${st.evidence ?? `by ${st.lastBy}`}${(st.history?.length ?? 0) > 1 ? ` · +${st.history!.length - 1} earlier` : ''}`}</Text>
-          ) : null}
-          {reviewNotes(els, st)}
-          <Box flexDirection="row" gap={1} marginTop={0}>
-            <Text>{'  '}</Text>
-            {st.moveProblem ? null : (
-            <Button
-              key={`ok-${st.track}-${st.id}`}
-              variant="primary"
-              onPress={() =>
-                st.proposed === 'skipped'
-                  ? d.onSkip(st.track, st.id, st.skipReason ?? '')
-                  : st.proposed === 'moved'
-                    ? d.onMove(st.track, st.id, st.movedTo ?? '', st.moveReason ?? '')
-                    : d.onDecide(st.track, st.id, 'done')
-              }
-            >
-              {st.proposed === 'skipped'
-                ? 'Confirm skip'
-                : st.proposed === 'moved'
-                  ? 'Confirm move'
-                  : st.reviewPending
-                    ? st.reviewState === 'failed'
-                      ? 'Confirm despite the failed review'
-                      : `Confirm without ${whoseReview(st, d.board.secondModel?.off)}`
-                    : 'Confirm ✓'}
-            </Button>
-            )}
-            <Button
-              key={`no-${st.track}-${st.id}`}
-              onPress={() => d.onDecide(st.track, st.id, st.proposed === 'skipped' || st.proposed === 'moved' ? 'todo' : 'failed')}
-            >
-              Reject
-            </Button>
-            {copyStep(els, d, st)}
-          </Box>
-        </Box>
-      ))}
+      {groups.map(g => proposalGroup(els, d, g))}
+      {single.map(st => awaitingStep(els, d, st))}
       {needs.unblocked.length ? (
         <Box key="unblocked" flexDirection="column" marginTop={1}>
           {needs.unblocked.slice(0, 5).map(st =>

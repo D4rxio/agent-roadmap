@@ -939,14 +939,14 @@ export function attention(board: RoadmapBoard): {
   unblocked: RoadmapStep[]
 } {
   const all = board.tracks.filter(t => !setAside(t)).flatMap(t => t.steps)
-  // What waits for the person's word waits whatever the track: a step in a set-aside track can still hold
-  // up work elsewhere (its dependents), so it is never hidden with the rest of its track.
-  const open = board.tracks.filter(t => !t.archived).flatMap(t => t.steps)
+  // What waits for the person's word waits whatever the track, a closed one included: this is the only
+  // place to answer it, and it can still hold up work elsewhere (its dependents).
+  const every = board.tracks.flatMap(t => t.steps)
   return {
     // A move whose chain ends nowhere (two moves confirmed at once into a loop, or a target gone): its
     // dependents stay blocked until the person undoes one.
-    brokenMoves: open.filter(s => s.status === 'moved' && !s.movedFinal),
-    awaiting: open.filter(s => s.status === 'awaiting'),
+    brokenMoves: every.filter(s => s.status === 'moved' && !s.movedFinal),
+    awaiting: every.filter(s => s.status === 'awaiting'),
     blocked: all.filter(s => s.status === 'blocked' && !s.backlog),
     failed: all.filter(s => s.status === 'failed' && !s.backlog),
     stale: all.filter(s => s.stale && !s.backlog),
@@ -954,6 +954,26 @@ export function attention(board: RoadmapBoard): {
     // say), and nobody may have noticed.
     unblocked: all.filter(s => s.status === 'todo' && !s.backlog && s.unblockedAt !== undefined && board.at - s.unblockedAt < 86_400_000),
   }
+}
+
+export type ProposalGroup = { track: string; kind: 'moved' | 'skipped'; steps: RoadmapStep[] }
+
+/**
+ * Proposed moves and skips the person can answer together: two or more of one kind in one track. A move that
+ * cannot be confirmed as it stands stays on its own, and so does work reported done: each has its own evidence.
+ */
+export function groupProposals(awaiting: RoadmapStep[]): { groups: ProposalGroup[]; single: RoadmapStep[] } {
+  const groups = new Map<string, ProposalGroup>()
+  const keyOf = (s: RoadmapStep) => `${s.track}::${s.proposed}`
+  for (const s of awaiting) {
+    if ((s.proposed !== 'moved' && s.proposed !== 'skipped') || s.moveProblem) continue
+    const g = groups.get(keyOf(s)) ?? { track: s.track, kind: s.proposed, steps: [] }
+    g.steps.push(s)
+    groups.set(keyOf(s), g)
+  }
+  const kept = [...groups.values()].filter(g => g.steps.length > 1)
+  const grouped = new Set(kept.flatMap(g => g.steps))
+  return { groups: kept, single: awaiting.filter(s => !grouped.has(s)) }
 }
 
 export const YOUR_PHASE = 'Your items'

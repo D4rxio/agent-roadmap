@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { addAction, checkMove, codexReviewAction, doneAction, editAction, markAction, notesAction, planAction, reviewAction, statusAction, stepAction, takeAction } from '../hooks/actions'
+import { addAction, checkMove, codexReviewAction, confirmProposals, doneAction, editAction, markAction, notesAction, planAction, reviewAction, statusAction, stepAction, takeAction } from '../hooks/actions'
 import { inTime, versionAtLeast } from '../hooks/register'
 import { chainSvg, matches, whoseReview } from '../hooks/view'
 
-import { backlogItems, orderProjects, trackDone, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, notesContext, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
+import { backlogItems, orderProjects, trackDone, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, groupProposals, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, notesContext, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
 import type { RoadmapEvent } from '../types'
 
 const PANE = {
@@ -4477,4 +4477,143 @@ test('a state write that fails: the tools still answer and the pane says why', a
   await $.tool.call({ tool: 'mcp__roadmap__status' } as never)
   expect(await ui.find({ text: /could not update this pane's state/ })).toBe(undefined)
   await ui.unmount()
+})
+
+/** Track `old`, closed by the person, with proposals made before or after it was closed; `new` is open. */
+const CLOSED_TRACK: RoadmapEvent[] = [
+  {
+    kind: 'plan', at: 1000, session: 's', track: 'old', title: 'Old track', review: { required: false },
+    phases: [{ name: 'P', steps: ['1', '2', '3', '4', '5', '6', '7', '8'].map(id => ({ id, title: `Old ${id}`, ...(id === '6' ? { checkpoint: true } : {}) })) }],
+  },
+  {
+    kind: 'plan', at: 1001, session: 's', track: 'new', title: 'New track', review: { required: false },
+    phases: [{ name: 'P', steps: [{ id: '1', title: 'New 1' }, { id: '2', title: 'New 2', checkpoint: true }] }],
+  },
+  { kind: 'step', at: 1100, session: 'c', track: 'old', id: '1', status: 'moved', movedTo: 'new/1', reason: 'goes on there', origin: 'agent', actor: 'claude' },
+  { kind: 'step', at: 1101, session: 'c', track: 'old', id: '2', status: 'moved', movedTo: 'new/1', reason: 'the same', origin: 'agent', actor: 'claude' },
+  { kind: 'step', at: 1102, session: 'c', track: 'old', id: '7', status: 'done', origin: 'agent', actor: 'claude' },
+  { kind: 'step', at: 1103, session: 'c', track: 'new', id: '2', status: 'done', origin: 'agent', actor: 'claude' },
+  { kind: 'triage', at: 1200, session: 's', track: 'old', archived: true, done: true, origin: 'person' },
+  { kind: 'step', at: 1300, session: 'c', track: 'old', id: '3', status: 'skipped', reason: 'not needed', origin: 'agent', actor: 'claude' },
+  { kind: 'step', at: 1301, session: 'c', track: 'old', id: '4', status: 'skipped', reason: 'a duplicate', origin: 'agent', actor: 'claude' },
+  { kind: 'step', at: 1302, session: 'c', track: 'old', id: '5', status: 'moved', movedTo: 'new/gone', reason: 'no such step', origin: 'agent', actor: 'claude' },
+  { kind: 'step', at: 1303, session: 'c', track: 'old', id: '6', status: 'done', origin: 'agent', actor: 'claude' },
+]
+
+test('what waits for the person shows from a closed track too; proposals group by track and kind', () => {
+  const board = fold(CLOSED_TRACK, [], 2000)
+  expect(board.tracks.find(t => t.name === 'old')?.archived).toBe(true)
+  const awaiting = attention(board).awaiting
+  // Done (old/7) and untouched (old/8) steps of the closed track stay out; the open track's checkpoint stays in.
+  expect(awaiting.map(s => `${s.track}/${s.id}`).sort()).toEqual(['new/2', 'old/1', 'old/2', 'old/3', 'old/4', 'old/5', 'old/6'])
+  const { groups, single } = groupProposals(awaiting)
+  expect(groups.map(g => `${g.track} ${g.kind} ${g.steps.map(s => s.id).join(',')}`).sort()).toEqual(['old moved 1,2', 'old skipped 3,4'])
+  // A move that cannot stand, and work reported done, are answered one by one.
+  expect(single.map(s => `${s.track}/${s.id}`).sort()).toEqual(['new/2', 'old/5', 'old/6'])
+  // One proposal alone is no group.
+  expect(groupProposals(awaiting.filter(s => s.id === '1')).groups).toEqual([])
+
+  // A confirmed move that ends nowhere shows from a closed track too.
+  const person = { kind: 'step', session: 'p', status: 'moved', origin: 'person', actor: 'person' } as const
+  const loop = [...CLOSED_TRACK, { ...person, at: 1400, track: 'old', id: '1', movedTo: 'old/2' }, { ...person, at: 1400, track: 'old', id: '2', movedTo: 'old/1' }] as RoadmapEvent[]
+  expect(attention(fold(loop, [], 2000)).brokenMoves.map(s => s.id).sort()).toEqual(['1', '2'])
+})
+
+test('confirming together covers exactly what was shown and leaves the track closed', () => {
+  const ctx = { events: CLOSED_TRACK, now: 2000, session: 'p' }
+  const shown = [{ id: '1', to: 'new/1', reason: 'goes on there' }, { id: '2', to: 'new/1', reason: 'the same' }]
+  const r = confirmProposals(ctx, 'old', 'moved', shown)
+  expect(r.left).toEqual([])
+  expect(r.emit.length).toBe(2)
+  const after = fold([...CLOSED_TRACK, ...r.emit], [], 3000)
+  const old = after.tracks.find(t => t.name === 'old')!
+  expect(old.archived).toBe(true)
+  expect(old.steps.map(s => s.status)).toEqual(['moved', 'moved', 'awaiting', 'awaiting', 'awaiting', 'awaiting', 'done', 'todo'])
+  expect(old.steps[0]?.movedFinal).toBe('new/1')
+
+  // Answered, retargeted or given another reason since it was shown: left as it is.
+  const since: RoadmapEvent[] = [
+    ...CLOSED_TRACK,
+    { kind: 'step', at: 1500, session: 'p', track: 'old', id: '1', status: 'todo', origin: 'person', actor: 'person' },
+    { kind: 'step', at: 1501, session: 'c', track: 'old', id: '2', status: 'moved', movedTo: 'new/2', reason: 'the same', origin: 'agent', actor: 'claude' },
+  ]
+  expect(confirmProposals({ ...ctx, events: since }, 'old', 'moved', shown)).toEqual({ emit: [], left: ['1', '2'] })
+  expect(confirmProposals(ctx, 'old', 'skipped', [{ id: '3', reason: 'another reason' }]).left).toEqual(['3'])
+
+  // Two moves onto each other: each could stand, both could not.
+  const cross: RoadmapEvent[] = [
+    ...CLOSED_TRACK,
+    { kind: 'step', at: 1500, session: 'c', track: 'old', id: '1', status: 'moved', movedTo: 'old/2', reason: 'x', origin: 'agent', actor: 'claude' },
+    { kind: 'step', at: 1501, session: 'c', track: 'old', id: '2', status: 'moved', movedTo: 'old/1', reason: 'y', origin: 'agent', actor: 'claude' },
+  ]
+  const half = confirmProposals({ ...ctx, events: cross }, 'old', 'moved', [{ id: '1', to: 'old/2', reason: 'x' }, { id: '2', to: 'old/1', reason: 'y' }])
+  expect(half.emit.length).toBe(1)
+  expect(half.left).toEqual(['2'])
+})
+
+test('mark and done say where the person finds a step of a closed track', () => {
+  const ctx = { events: CLOSED_TRACK, lives: [], now: 2000, session: 'c', actor: 'claude' }
+  const where = 'Track old is closed: the person sees this step under Needs you'
+  expect(markAction(ctx, { step: 'old/8', status: 'skipped', reason: 'no' }).text).toContain(where)
+  expect(markAction(ctx, { step: 'old/8', status: 'moved', to: 'new/1', reason: 'there' }).text).toContain(where)
+  expect(doneAction(ctx, { step: 'old/6', shipped: 'x' }).text).toContain(where)
+  expect(markAction(ctx, { step: 'old/8', status: 'done' }).text).not.toContain('is closed')
+  expect(markAction(ctx, { step: 'new/1', status: 'skipped', reason: 'no' }).text).not.toContain('is closed')
+})
+
+test('from the pane: a closed track\'s proposals fold into one line, open to the list, and are confirmed together', async ($, on) => {
+  const files = new Map<string, string>(CLOSED_TRACK.map((e, i) => [`/home/t/.claude/roadmap/events/${1000 + i}-o-x.json`, JSON.stringify(e)]))
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-closed' }))
+  on('store.get', () => ({ value: undefined }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ text: /7 to confirm/ })).toBeDefined()
+    expect(await ui.find({ text: /track closed/ })).toBeDefined()
+    // Folded: no way to confirm them all before the list is in sight.
+    expect(await ui.find({ key: 'groupfold-old-moved' })).toBeDefined()
+    expect(await ui.find({ key: 'okall-old-moved' })).toBe(undefined)
+    await ui.unmount()
+  }
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'groupfold-old-moved' })
+  expect(await ui.find({ text: /proposes moving it to new\/1: goes on there/ })).toBeDefined()
+  expect(await ui.find({ text: /proposes moving it to new\/1: the same/ })).toBeDefined()
+  expect(await ui.find({ text: /Confirm all 2 moves/ })).toBeDefined()
+  await ui.press({ key: 'okall-old-moved' })
+  expect(await ui.find({ text: /5 to confirm/ })).toBeDefined()
+  expect(await ui.find({ key: 'groupfold-old-moved' })).toBe(undefined)
+
+  // One of a group rejected on its own: the other stands alone, and the track is still closed.
+  await ui.press({ key: 'groupfold-old-skipped' })
+  await ui.press({ key: 'no-old-3' })
+  expect(await ui.find({ text: /4 to confirm/ })).toBeDefined()
+  await ui.press({ key: 'ok-old-4' })
+  expect(await ui.find({ text: /3 to confirm/ })).toBeDefined()
+  await ui.unmount()
+
+  const written = [...files.entries()].filter(([p]) => p.includes('/events/')).map(([, t]) => JSON.parse(t) as RoadmapEvent)
+  const old = fold(written, [], Date.now()).tracks.find(t => t.name === 'old')!
+  expect(old.archived).toBe(true)
+  expect(old.steps.slice(0, 4).map(s => s.status)).toEqual(['moved', 'moved', 'todo', 'skipped'])
 })
