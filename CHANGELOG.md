@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.0] — 2027-01-02
+
 ### Fixed
 - **What waits for you shows from closed tracks too.** A proposed move, skip or finish whose step lies in a track
   you closed was counted nowhere and could not be answered; it now stands in Needs you, marked "track closed",
@@ -412,6 +414,7 @@ a daily timeline, priorities and a backlog for steps and whole tracks, the perso
 person-confirmed checkpoints, subagents ticking off their steps, Copy as Markdown, and an append-only
 event journal so parallel sessions never lose each other's updates.
 
+[0.14.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.14.0
 [0.13.2]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.13.2
 [0.13.1]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.13.1
 [0.13.0]: https://github.com/D4rxio/agent-roadmap/releases/tag/v0.13.0
