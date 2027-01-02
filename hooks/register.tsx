@@ -286,14 +286,33 @@ const journal = {
 }
 
 
-/** The first line of a prompt that is words, not a tag (pasted blocks open with one). */
-function titleOf(text: string): string {
+/**
+ * The first line of a prompt that is words, not a tag (pasted blocks open with one); '' when there is none.
+ * What the app itself puts in a prompt, whole blocks of it, is not the person's words.
+ */
+export function titleOf(text: string): string {
   const line = text
+    .replace(/<(system-reminder|side-sessions-event|ci-monitor-event|task-notification)\b[^>]*>[\s\S]*?<\/\1>/g, ' ')
     .replace(/<[^>]*>/g, ' ')
     .split('\n')
     .map(l => l.trim())
     .find(l => l.length > 0)
-  return (line ?? 'pasted content').slice(0, 60)
+  return (line ?? '').slice(0, 60)
+}
+
+/**
+ * Names this chat as the app does, and follows a rename. Without a name from the app: the one the journal
+ * has (a reload forgets ours), else the person's first words.
+ */
+async function nameChat($: EngineInterface, appTitle: string | undefined, words: string) {
+  const before = journal.board.sessions.find(s => s.id === journal.me)
+  // A chat with no name yet shows as the start of its id.
+  const known = journal.title || (before && before.title !== journal.me.slice(0, 8) ? before.title : '')
+  const title = appTitle?.trim().slice(0, 60) || known || titleOf(words)
+  if (!title) return
+  journal.title = title
+  if (title === before?.title && journal.project === before?.project) return
+  await emit($, { kind: 'session', at: Date.now(), session: journal.me, title, actor: 'claude', project: journal.project }).catch(() => undefined)
 }
 
 /** `a` is at least `b`, comparing dotted release numbers (`2.1.295`); a dev suffix is ignored. */
@@ -1429,19 +1448,18 @@ export const register: Register = on => {
       const surfaces: readonly string[] = await $.session.surfaces().catch(() => [])
       if (surfaces.includes('desktop')) void openPane($).catch(() => undefined)
     }
-    if (!journal.title && !e.text.trim().startsWith('/')) {
-      journal.title = titleOf(e.text)
-      if (journal.title) {
-        await emit($, { kind: 'session', at: Date.now(), session: journal.me, title: journal.title, actor: 'claude', project: journal.project }).catch(
-          () => undefined,
-        )
-      }
-    }
     if (journal.notesDue) {
       journal.notesDue = false
       const notes = notesContext(journal.board, journal.project, journal.me, await read($, tzOffset))
       if (notes) return next({ ...e, context: [...(e.context ?? []), notes] })
     }
+    return next(e)
+  })
+
+  // Raised after `prompt.submit`, and the one event that carries the name the app gives the chat.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const isPerson = e.source !== 'system' && !e.prompt.trim().startsWith('/')
+    await nameChat($, e.session_title, isPerson ? e.prompt : '')
     return next(e)
   })
 

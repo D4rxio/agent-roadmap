@@ -27,7 +27,7 @@ Any tool may read it, and append to it under the same rules, so other agents and
  "phases":[{"name":"Verify","steps":[{"id":"2.1","title":"Load test","checkpoint":true,"blockedBy":["1.3"]}]}]}
 {"kind":"step","at":0,"session":"s","track":"api","id":"2.1","status":"done",
  "evidence":"tests passed","note":"PR 12","origin":"agent","actor":"codex"}
-{"kind":"session","at":0,"session":"s","title":"first line of the prompt","actor":"claude"}
+{"kind":"session","at":0,"session":"s","title":"the chat's name","actor":"claude"}
 {"kind":"agent","at":0,"session":"s","agentId":"a1","description":"#api/2.1 …","type":"Explore","track":"api","step":"2.1"}
 {"kind":"agent-end","at":0,"session":"s","agentId":"a1","status":"done"}
 {"kind":"add","at":0,"session":"s","track":"api","id":"u1","title":"Test on Safari","origin":"person"}

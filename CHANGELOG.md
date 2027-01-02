@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **Chats go by the name the app shows.** The pane and the coordinator notes named a chat after its first message, even
+  one the app wrote, and after `/reload-plugins` after the next one. A chat now takes the app's name and follows
+  a rename; without one it keeps the name it has, else the person's first words. A chat gets it with its next message.
+
 ## [0.14.0] — 2027-01-02
 
 ### Fixed

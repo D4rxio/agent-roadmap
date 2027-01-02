@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { addAction, checkMove, codexReviewAction, confirmProposals, doneAction, editAction, markAction, notesAction, planAction, reviewAction, statusAction, stepAction, takeAction } from '../hooks/actions'
-import { inTime, versionAtLeast } from '../hooks/register'
+import { inTime, titleOf, versionAtLeast } from '../hooks/register'
 import { chainSvg, matches, whoseReview } from '../hooks/view'
 
 import { backlogItems, orderProjects, trackDone, FOLLOW_UPS, STALE_MS, rankFor, viewMarkdown, YOUR_PHASE, attention, groupProposals, boardMarkdown, chainGraph, chainText, forProject, mermaidOf, workingIn, brief, nextId, notesContext, dayLabel, dayOf, days, family, findCycle, fold, progress, parseRef, refInText, summary, timelineBar, trackMarkdown, transientProject, when } from '../hooks/model'
@@ -4616,4 +4616,50 @@ test('from the pane: a closed track\'s proposals fold into one line, open to the
   const old = fold(written, [], Date.now()).tracks.find(t => t.name === 'old')!
   expect(old.archived).toBe(true)
   expect(old.steps.slice(0, 4).map(s => s.status)).toEqual(['moved', 'moved', 'todo', 'skipped'])
+})
+
+test('a chat goes by the name the app shows, follows a rename, and a reload does not rename it', async ($, on) => {
+  const files = new Map<string, string>([
+    ['/home/t/.claude/roadmap/events/1000-o-x.json', JSON.stringify({ kind: 'session', at: 1000, session: 'session-named', title: 'Kept name', actor: 'claude', project: '/w' })],
+  ])
+  const under = (dir: string) =>
+    [...files.keys()].filter(p => p.startsWith(dir + '/')).map(p => p.slice(dir.length + 1)).filter(n => !n.includes('/'))
+  on('fs.write', (_$, e) => {
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.read', (_$, e) => ({ value: files.get(e.path) ?? '' }))
+  on('fs.exists', (_$, e) => ({ value: under(e.path).length > 0 }))
+  on('fs.list', (_$, e) => ({
+    value: under(e.path ?? '').map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })),
+  }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
+  on('session.id', () => ({ value: 'session-named' }))
+  on('store.get', () => ({ value: undefined }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'roadmap' } }))
+  on('tool.register', () => ({ value: { tool: 'x' } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_$, e) => e)
+  on('classic.UserPromptSubmit', () => ({}))
+  await $.session.start({ source: 'startup', cwd: '/w', surface: null, isInteractive: true } as never)
+  const names = () =>
+    [...files.entries()].filter(([p]) => p.includes('/events/')).map(([, t]) => JSON.parse(t)).filter(e => e.kind === 'session').map(e => e.title)
+  const say = (prompt: string, more = {}) => $.classic.UserPromptSubmit({ prompt, ...more } as never)
+
+  // The module just loaded, as after a reload: the journal's name stays, nothing is written.
+  await say('some later words')
+  expect(names()).toEqual(['Kept name'])
+  await say('go on', { session_title: 'Alpha: coordinator' })
+  await say('and on', { session_title: 'Alpha: coordinator' })
+  expect(names()).toEqual(['Kept name', 'Alpha: coordinator'])
+  await say('x', { session_title: 'Alpha: renamed', source: 'system' })
+  expect(names()).toEqual(['Kept name', 'Alpha: coordinator', 'Alpha: renamed'])
+
+  // Without any name: the person's words, never a block the app put before them.
+  expect(titleOf('<system-reminder>\nLinked sessions now: x\n</system-reminder>\n\nFix the export')).toBe('Fix the export')
+  expect(titleOf('<side-sessions-event>The session "x" ended</side-sessions-event>')).toBe('')
+  expect(titleOf('<pasted_content id="1">Some log</pasted_content>')).toBe('Some log')
 })
